@@ -7,7 +7,7 @@
 > **Traces:** REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006 · CAP-004, CAP-007 · QA-001, QA-008 ·
 > **Protocol:** `docs/specs/milestones/committed-timings-record/LATER_REGENERATION_MINI_SPEC.md` ·
 > sha256 `cfc38a3d45622c29d1f6c6644fe18aca5aacaf88e7e1e00664785d00268162f3` ·
-> The step-4a token is accepted by RM as the checker's planning marker only (`/workspace/phd/kb/briefs/2026-11-09-mf1b-story-task1-rm.md`). This document does not start Step 2.
+> The step-4a token is accepted by RM as the checker's planning marker only (`/workspace/phd/kb/briefs/2026-11-09-mf1b-story-task1-rm.md`). Step 2 executed 2026-11-09; counted record at `../COMMITTED_TIMINGS_RECORD.md`.
 
 ## ET-1 — Record the 26 identifiers at the three recorded budgets
 
@@ -18,7 +18,7 @@
 - tests | evidence code, later. This file does not implement them.
 
 **Held**
-- This run does not start Step 2. Implementation and regeneration stay unstarted until Tech Lead verifies the two edits in `/workspace/phd/kb/briefs/2026-11-09-mf1b-story-task1-rm.md`.
+- Step 2 regeneration completed 2026-11-09 at C3 `c55530694d80d9fa95e9cbf27da7f97bc7f12e69`; slice closeout is task-1 `CLOSEOUT.md` (C4, Reviewer-gated). Planning hold items above Step 2 no longer apply to the counted record.
 - Tech Lead consults Research Manager before engineering leaves planning.
 - Before any local commit, Reviewer checks `git status --porcelain --untracked-files=all` and the commit is staged with an exact path list (`AGENTS.md` non-negotiable 7). No commit is made from this Step 1 document.
 
