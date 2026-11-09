@@ -1,5 +1,5 @@
 # Engineering tasks — M-F1b slice 1
-> **Status:** Step 1 document · not code-ready · Step 2 HELD ·
+> **Status:** Step 2 executed · counted record regenerated 2026-11-09 · see `../COMMITTED_TIMINGS_RECORD.md` ·
 > **SDD stage:** step-4a
 > **Slice:** M-F1b `committed-timings-record` task-1 ·
 > **Milestone:** M-F1b (P-E2) ·
