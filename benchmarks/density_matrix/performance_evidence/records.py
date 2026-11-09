@@ -25,12 +25,17 @@ from benchmarks.density_matrix.performance_evidence.common import (
     PERFORMANCE_EVIDENCE_STATUS_DIAGNOSIS_ONLY,
     PERFORMANCE_EVIDENCE_STATUS_EXCLUDED,
     build_correctness_reference_index,
+    apply_recorded_partition_budget_row_identity,
+    build_mf1b_req002_provenance,
     build_phase31_counted_build_metadata,
+    build_req006_baseline_fusion_settings,
     measure_sequential_density_reference,
+    validate_recorded_partition_budget_input,
 )
 from benchmarks.density_matrix.performance_evidence.case_selection import (
     build_performance_evidence_case_contexts,
     build_phase31_counted_performance_case_contexts,
+    build_phase31_counted_performance_case_contexts_for_recorded_budget,
 )
 from squander.partitioning.noisy_runtime import (
     execute_partitioned_density_channel_native_hybrid,
@@ -413,9 +418,18 @@ def _phase31_hybrid_pilot_decision(
     return "phase31_not_justified_yet", "hybrid_overhead_dominant"
 
 
-def _measure_phase31_hybrid_timings(case_context) -> dict[str, Any]:
+def _measure_phase31_hybrid_timings(
+    case_context, *, apply_untimed_warmup: bool = False
+) -> dict[str, Any]:
     descriptor_set = case_context.descriptor_set
     parameters = case_context.parameters
+
+    untimed_warmup_applied = False
+    if apply_untimed_warmup:
+        untimed_warmup_applied = True
+        measure_sequential_density_reference(descriptor_set, parameters)
+        execute_partitioned_density_fused(descriptor_set, parameters)
+        execute_partitioned_density_channel_native_hybrid(descriptor_set, parameters)
 
     sequential_runtime_ms_samples: list[float] = []
     phase3_fused_runtime_ms_samples: list[float] = []
@@ -491,6 +505,7 @@ def _measure_phase31_hybrid_timings(case_context) -> dict[str, Any]:
         "last_hybrid_result": last_hybrid_result,
         "fused_metrics": fused_metrics,
         "hybrid_metrics": hybrid_metrics,
+        "untimed_warmup_applied": untimed_warmup_applied,
     }
 
 
@@ -689,6 +704,135 @@ def build_phase31_counted_performance_record(case_context) -> dict[str, Any]:
     record.update(_prefixed_runtime_bridge_fields("phase3_fused_", fused_bridge))
     record.update(_prefixed_runtime_bridge_fields("phase31_hybrid_", hybrid_bridge))
     return record
+
+
+def _build_mf1b_qa001_exactness_block(
+    reference_density,
+    fused_result,
+    hybrid_result,
+) -> dict[str, Any]:
+    from benchmarks.density_matrix.correctness_evidence.mf1a_q4_baseline_validation import (
+        evaluate_mf1a_qa001,
+    )
+
+    fused_eval = evaluate_mf1a_qa001(
+        fused_result.density_matrix, reference_density
+    )
+    hybrid_eval = evaluate_mf1a_qa001(
+        hybrid_result.density_matrix, reference_density
+    )
+    return {
+        "phase3_fused_against_sequential_oracle": fused_eval,
+        "phase31_hybrid_against_sequential_oracle": hybrid_eval,
+        "qa001_exactness_pass": bool(
+            fused_eval["qa001_pass"] and hybrid_eval["qa001_pass"]
+        ),
+    }
+
+
+def build_phase31_counted_performance_record_for_recorded_budget(
+    case_context, partition_budget_input: str
+) -> dict[str, Any]:
+    """One counted Phase 3.1 row for an explicit recorded partition budget."""
+    validate_recorded_partition_budget_input(partition_budget_input)
+    metadata = case_context.metadata
+    if metadata.get("recorded_partition_budget_input") != partition_budget_input:
+        raise ValueError(
+            "case context recorded_partition_budget_input mismatch: expected {!r}, got {!r}".format(
+                partition_budget_input,
+                metadata.get("recorded_partition_budget_input"),
+            )
+        )
+
+    record = _base_phase31_record(case_context)
+    apply_recorded_partition_budget_row_identity(record, partition_budget_input)
+    timings = _measure_phase31_hybrid_timings(
+        case_context, apply_untimed_warmup=True
+    )
+    fused_bridge = build_runtime_correctness_bridge_fields(
+        case_context,
+        timings["last_fused_result"],
+        timings["last_reference_density"],
+        timings["fused_metrics"],
+        external_reference_required=record["external_reference_required"],
+    )
+    hybrid_bridge = build_runtime_correctness_bridge_fields(
+        case_context,
+        timings["last_hybrid_result"],
+        timings["last_reference_density"],
+        timings["hybrid_metrics"],
+        external_reference_required=record["external_reference_required"],
+    )
+    route = _hybrid_route_coverage(
+        timings["last_hybrid_result"], case_context.descriptor_set
+    )
+    decision_class, diagnosis_tag = _phase31_hybrid_pilot_decision(
+        channel_native_partition_count=route["channel_native_partition_count"],
+        phase3_fused_median_runtime_ms=timings["phase3_fused_median_runtime_ms"],
+        phase31_hybrid_median_runtime_ms=timings["phase31_hybrid_median_runtime_ms"],
+    )
+    if decision_class not in _PHASE31_HYBRID_DECISION_CLASSES:
+        raise AssertionError("unexpected decision_class {!r}".format(decision_class))
+    if diagnosis_tag not in _PHASE31_HYBRID_DIAGNOSIS_TAGS:
+        raise AssertionError("unexpected diagnosis_tag {!r}".format(diagnosis_tag))
+
+    record.update(
+        {
+            "artifact_kind": "phase31_counted_performance_matrix_row",
+            "timing_mode": timings["timing_mode"],
+            "recorded_partition_budget_input": partition_budget_input,
+            "partition_budget_policy": partition_budget_input,
+            "untimed_warmup_applied": timings["untimed_warmup_applied"],
+            "req002_provenance": build_mf1b_req002_provenance(
+                partition_budget_policy=partition_budget_input,
+                untimed_warmup_applied=timings["untimed_warmup_applied"],
+                workload_id=record["workload_id"],
+                route_label="phase31_channel_native_hybrid_matrix",
+            ),
+            "req006_baseline_fusion_settings": build_req006_baseline_fusion_settings(
+                counted_max_partition_qubits=metadata["counted_max_partition_qubits"],
+                fused_runtime_result=timings["last_fused_result"],
+                hybrid_runtime_result=timings["last_hybrid_result"],
+            ),
+            "qa001_exactness": _build_mf1b_qa001_exactness_block(
+                timings["last_reference_density"],
+                timings["last_fused_result"],
+                timings["last_hybrid_result"],
+            ),
+            "sequential_runtime_ms_samples": timings["sequential_runtime_ms_samples"],
+            "phase3_fused_runtime_ms_samples": timings["phase3_fused_runtime_ms_samples"],
+            "phase31_hybrid_runtime_ms_samples": timings["phase31_hybrid_runtime_ms_samples"],
+            "sequential_peak_rss_kb_samples": timings["sequential_peak_rss_kb_samples"],
+            "phase3_fused_peak_rss_kb_samples": timings["phase3_fused_peak_rss_kb_samples"],
+            "phase31_hybrid_peak_rss_kb_samples": timings["phase31_hybrid_peak_rss_kb_samples"],
+            "sequential_median_runtime_ms": timings["sequential_median_runtime_ms"],
+            "phase3_fused_median_runtime_ms": timings["phase3_fused_median_runtime_ms"],
+            "phase31_hybrid_median_runtime_ms": timings["phase31_hybrid_median_runtime_ms"],
+            "sequential_median_peak_rss_kb": timings["sequential_median_peak_rss_kb"],
+            "phase3_fused_median_peak_rss_kb": timings["phase3_fused_median_peak_rss_kb"],
+            "phase31_hybrid_median_peak_rss_kb": timings["phase31_hybrid_median_peak_rss_kb"],
+            "decision_class": decision_class,
+            "diagnosis_tag": diagnosis_tag,
+            **route,
+        }
+    )
+    record.update(_prefixed_runtime_bridge_fields("phase3_fused_", fused_bridge))
+    record.update(_prefixed_runtime_bridge_fields("phase31_hybrid_", hybrid_bridge))
+    return record
+
+
+def build_phase31_counted_performance_records_for_recorded_budget(
+    partition_budget_input: str,
+) -> list[dict[str, Any]]:
+    validate_recorded_partition_budget_input(partition_budget_input)
+    return [
+        build_phase31_counted_performance_record_for_recorded_budget(
+            case_context, partition_budget_input
+        )
+        for case_context in build_phase31_counted_performance_case_contexts_for_recorded_budget(
+            partition_budget_input
+        )
+    ]
 
 
 def build_phase31_break_even_table(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

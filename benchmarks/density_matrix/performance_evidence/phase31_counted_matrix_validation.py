@@ -10,6 +10,7 @@ Run with:
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -22,19 +23,20 @@ from benchmarks.density_matrix.performance_evidence.case_selection import (
 )
 from benchmarks.density_matrix.performance_evidence.common import (
     PERFORMANCE_EVIDENCE_PHASE31_CASE_SCHEMA_VERSION,
+    build_recorded_partition_budget_candidate,
     performance_evidence_output_dir,
+    validate_recorded_partition_budget_input,
 )
+from benchmarks.density_matrix.evidence_io import write_artifact_bundle
 from benchmarks.density_matrix.performance_evidence.records import (
     build_phase31_decision_summary,
     build_phase31_counted_performance_records,
+    build_phase31_counted_performance_records_for_recorded_budget,
 )
 from benchmarks.density_matrix.performance_evidence.validation_support import (
     assemble_record_schema_case_bundle,
 )
-from benchmarks.density_matrix.validation_scaffold import (
-    require_bundle_fields,
-    run_case_slice_cli,
-)
+from benchmarks.density_matrix.validation_scaffold import require_bundle_fields
 
 SUITE_NAME = "performance_evidence_phase31_counted_matrix"
 ARTIFACT_FILENAME = "phase31_counted_matrix_bundle.json"
@@ -50,11 +52,20 @@ ARTIFACT_CORE_FIELDS = (
 )
 
 
-def build_cases() -> list[dict]:
-    return build_phase31_counted_performance_records()
+def build_cases(recorded_partition_budget_input: str | None = None) -> list[dict]:
+    if recorded_partition_budget_input is None:
+        return build_phase31_counted_performance_records()
+    validate_recorded_partition_budget_input(recorded_partition_budget_input)
+    return build_phase31_counted_performance_records_for_recorded_budget(
+        recorded_partition_budget_input
+    )
 
 
-def build_artifact_bundle(cases: list[dict]) -> dict:
+def build_artifact_bundle(
+    cases: list[dict],
+    *,
+    recorded_partition_budget_input: str | None = None,
+) -> dict:
     inventory = build_phase31_counted_performance_inventory_cases()
     case_ids = [case["case_name"] for case in cases]
     inventory_ids = [case["case_name"] for case in inventory]
@@ -127,34 +138,61 @@ def build_artifact_bundle(cases: list[dict]) -> dict:
         "break_even_table_rows": len(decision_summary["break_even_table"]),
         "justification_map_rows": len(decision_summary["justification_map"]),
     }
+    bundle_header_candidate = None
+    if recorded_partition_budget_input is not None:
+        validate_recorded_partition_budget_input(recorded_partition_budget_input)
+        bundle_header_candidate = build_recorded_partition_budget_candidate(
+            recorded_partition_budget_input
+        )
     bundle = assemble_record_schema_case_bundle(
         SUITE_NAME,
         status,
         summary,
         cases,
+        bundle_header_candidate=bundle_header_candidate,
     )
     bundle["record_schema_version"] = PERFORMANCE_EVIDENCE_PHASE31_CASE_SCHEMA_VERSION
     bundle["decision_summary"] = decision_summary
+    if recorded_partition_budget_input is not None:
+        bundle["recorded_partition_budget_input"] = recorded_partition_budget_input
     require_bundle_fields(bundle, ARTIFACT_CORE_FIELDS, "Phase 3.1 counted matrix bundle")
     return bundle
 
 
 def main(argv: list[str] | None = None) -> int:
-    return run_case_slice_cli(
-        argv,
-        build_cases=build_cases,
-        build_artifact_bundle=build_artifact_bundle,
-        artifact_filename=ARTIFACT_FILENAME,
-        default_output_dir=DEFAULT_OUTPUT_DIR,
-        description=__doc__ or "",
-        output_dir_help="Directory to write the Phase 3.1 counted matrix bundle into.",
-        quiet_report=lambda b: print(
-            "total_cases={total_cases}, primary_rows={primary_rows}, control_rows={control_rows}, status={status}".format(
-                status=b["status"],
-                **b["summary"],
-            )
-        ),
+    parser = argparse.ArgumentParser(description=__doc__ or "")
+    parser.add_argument(
+        "--recorded-partition-budget",
+        default=None,
+        help="Explicit recorded budget id (span_budget_q2, span_budget_q3, or span_budget_q4).",
     )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help="Directory to write the Phase 3.1 counted matrix bundle into.",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress per-case console output.",
+    )
+    args = parser.parse_args(argv)
+    cases = build_cases(args.recorded_partition_budget)
+    bundle = build_artifact_bundle(
+        cases,
+        recorded_partition_budget_input=args.recorded_partition_budget,
+    )
+    output_path = write_artifact_bundle(bundle, args.output_dir, ARTIFACT_FILENAME)
+    if not args.quiet:
+        print(
+            "total_cases={total_cases}, primary_rows={primary_rows}, control_rows={control_rows}, status={status}".format(
+                status=bundle["status"],
+                **bundle["summary"],
+            )
+        )
+        print("Wrote {}".format(output_path))
+    return 0 if bundle["status"] == "pass" else 1
 
 
 if __name__ == "__main__":

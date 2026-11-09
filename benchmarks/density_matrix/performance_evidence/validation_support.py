@@ -16,13 +16,20 @@ def assemble_record_schema_case_bundle(
     status: str,
     summary: dict[str, Any],
     cases: list[dict[str, Any]],
+    *,
+    bundle_header_candidate: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    selected_candidate = (
+        bundle_header_candidate
+        if bundle_header_candidate is not None
+        else build_selected_candidate()
+    )
     return {
         "suite_name": suite_name,
         "status": status,
         "record_schema_version": PERFORMANCE_EVIDENCE_CASE_SCHEMA_VERSION,
         "software": build_package_software_metadata(),
-        "selected_candidate": build_selected_candidate(),
+        "selected_candidate": selected_candidate,
         "summary": summary,
         "cases": cases,
     }

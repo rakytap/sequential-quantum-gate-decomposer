@@ -17,6 +17,9 @@ from benchmarks.density_matrix.performance_evidence.common import (
     PERFORMANCE_EVIDENCE_PRIMARY_STRUCTURED_SEED,
     PERFORMANCE_EVIDENCE_REVIEW_NOISE_PATTERN,
     build_phase31_counted_build_metadata,
+    build_recorded_partition_budget_candidate,
+    max_partition_qubits_for_recorded_budget,
+    validate_recorded_partition_budget_input,
 )
 from benchmarks.density_matrix.partitioned_runtime.common import build_initial_parameters
 from benchmarks.density_matrix.planner_surface.common import build_phase2_continuity_vqe
@@ -435,6 +438,109 @@ def iter_phase31_performance_cases():
                 )
 
 
+def _mf1b_recorded_budget_metadata_fields(partition_budget_input: str) -> dict[str, Any]:
+    candidate = build_recorded_partition_budget_candidate(partition_budget_input)
+    return {
+        "recorded_partition_budget_input": partition_budget_input,
+        "counted_max_partition_qubits": candidate["max_partition_qubits"],
+        "max_partition_qubits": candidate["max_partition_qubits"],
+        "candidate_id": candidate["candidate_id"],
+        "planner_family": candidate["planner_family"],
+        "planner_variant": candidate["planner_variant"],
+        "planner_settings": dict(candidate["planner_settings"]),
+        "planner_calibration_selected_candidate_id": candidate["selected_candidate_id"],
+        "planner_calibration_claim_selection_schema_version": candidate[
+            "claim_selection_schema_version"
+        ],
+        "planner_calibration_claim_selection_rule": candidate["claim_selection_rule"],
+    }
+
+
+def iter_phase31_performance_cases_for_recorded_budget(partition_budget_input: str):
+    """Explicit recorded-budget contexts for the frozen Phase 3.1 counted slice."""
+
+    validate_recorded_partition_budget_input(partition_budget_input)
+    max_partition_qubits = max_partition_qubits_for_recorded_budget(partition_budget_input)
+    budget_metadata = _mf1b_recorded_budget_metadata_fields(partition_budget_input)
+    for family_name in PHASE31_PRIMARY_STRUCTURED_FAMILY_NAMES:
+        for qbit_num in STRUCTURED_QUBITS:
+            for noise_pattern in PHASE31_PRIMARY_NOISE_PATTERNS:
+                for seed in PHASE31_PRIMARY_SEEDS:
+                    start = perf_counter()
+                    descriptor_set = build_phase31_structured_descriptor_set(
+                        family_name,
+                        qbit_num=qbit_num,
+                        noise_pattern=noise_pattern,
+                        seed=seed,
+                        max_partition_qubits=max_partition_qubits,
+                    )
+                    planning_time_ms = (perf_counter() - start) * 1000.0
+                    metadata = _base_metadata_from_descriptor(
+                        descriptor_set,
+                        case_kind=PERFORMANCE_EVIDENCE_CASE_KIND_STRUCTURED,
+                        benchmark_slice="phase31_structured_performance",
+                        planning_time_ms=planning_time_ms,
+                        representative_review_case=(
+                            seed == PERFORMANCE_EVIDENCE_PRIMARY_STRUCTURED_SEED
+                        ),
+                        family_name=family_name,
+                        noise_pattern=noise_pattern,
+                        seed=seed,
+                    )
+                    metadata.update(
+                        {
+                            "claim_surface_id": "phase31_bounded_mixed_motif_v1",
+                            "representation_primary": "kraus_bundle",
+                            "contains_noise": True,
+                            "counted_phase31_case": True,
+                            **budget_metadata,
+                        }
+                    )
+                    yield PerformanceEvidenceCaseContext(
+                        metadata=metadata,
+                        descriptor_set=descriptor_set,
+                        parameters=build_initial_parameters(
+                            descriptor_set.parameter_count
+                        ),
+                    )
+    for family_name in PHASE31_CONTROL_STRUCTURED_FAMILY_NAMES:
+        for qbit_num in STRUCTURED_QUBITS:
+            for noise_pattern in PHASE31_CONTROL_NOISE_PATTERNS:
+                start = perf_counter()
+                descriptor_set = build_phase31_structured_descriptor_set(
+                    family_name,
+                    qbit_num=qbit_num,
+                    noise_pattern=noise_pattern,
+                    seed=DEFAULT_STRUCTURED_SEED,
+                    max_partition_qubits=max_partition_qubits,
+                )
+                planning_time_ms = (perf_counter() - start) * 1000.0
+                metadata = _base_metadata_from_descriptor(
+                    descriptor_set,
+                    case_kind=PERFORMANCE_EVIDENCE_CASE_KIND_STRUCTURED,
+                    benchmark_slice="phase31_control_performance",
+                    planning_time_ms=planning_time_ms,
+                    representative_review_case=True,
+                    family_name=family_name,
+                    noise_pattern=noise_pattern,
+                    seed=DEFAULT_STRUCTURED_SEED,
+                )
+                metadata.update(
+                    {
+                        "claim_surface_id": "phase31_bounded_mixed_motif_v1",
+                        "representation_primary": "kraus_bundle",
+                        "contains_noise": True,
+                        "counted_phase31_case": True,
+                        **budget_metadata,
+                    }
+                )
+                yield PerformanceEvidenceCaseContext(
+                    metadata=metadata,
+                    descriptor_set=descriptor_set,
+                    parameters=build_initial_parameters(descriptor_set.parameter_count),
+                )
+
+
 def build_phase31_hybrid_pilot_case_context() -> PerformanceEvidenceCaseContext:
     """Single frozen structured workload for the Phase 3.1 hybrid performance pilot row."""
     max_partition_qubits = _selected_partition_qubits()
@@ -512,6 +618,19 @@ def build_phase31_counted_performance_case_contexts() -> list[PerformanceEvidenc
     """Explicit sibling contexts for the full Phase 3.1 counted performance matrix."""
 
     return deepcopy(list(_build_phase31_counted_performance_case_contexts_cached()))
+
+
+def build_phase31_counted_performance_case_contexts_for_recorded_budget(
+    partition_budget_input: str,
+) -> list[PerformanceEvidenceCaseContext]:
+    """Counted-matrix contexts for one explicit recorded partition budget."""
+
+    validate_recorded_partition_budget_input(partition_budget_input)
+    cases = list(iter_phase31_performance_cases_for_recorded_budget(partition_budget_input))
+    for case_context in cases:
+        case_context.metadata["phase31_matrix_slice"] = BENCHMARK_SLICE_PHASE31_COUNTED_MATRIX
+        case_context.metadata.update(build_phase31_counted_build_metadata())
+    return deepcopy(cases)
 
 
 @lru_cache(maxsize=1)
