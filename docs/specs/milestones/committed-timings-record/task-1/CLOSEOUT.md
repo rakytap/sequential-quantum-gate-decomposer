@@ -3,7 +3,7 @@
 > **Scope:** 26 identifiers × 3 budgets × 3 routes; counted bundles and record doc ·
 > **C1:** `3a618f22047b1a5cbf6d9e3e75c780c944eca3a7` ·
 > **C2:** `d2a13fe95d53014d8d21fa76355c8f7a873ab10e` ·
-> **C3:** `c55530694d80d9fa95e9cbf27da7f97bc7f12e69` · **C4:** pending Reviewer ·
+> **C3:** `c55530694d80d9fa95e9cbf27da7f97bc7f12e69` · **C4:** `848032cef43af7081758b7923cab396e4b782be7` ·
 > **No push/PR**
 
 ## Summary
@@ -44,20 +44,26 @@ the committed q2 bundle). They remain in the counted `span_budget_q2` bundle and
 `COMMITTED_TIMINGS_RECORD.md`.
 
 Counted `span_budget_q3` and `span_budget_q4` were regenerated later under the RM-approved
-stop rule with the unmodified CLI (`phase31_counted_matrix_validation.py`).
+planning check (twice the q2 per-repeat maximum per identifier and route, plus the 3600 s
+watchdog), not as a validity criterion, with the unmodified CLI
+(`phase31_counted_matrix_validation.py`).
 
 ## Non-counted pilot
 
 A guarded q3/q4 run on 2026-11-09 14:15–14:32 CET used an in-process timing wrapper;
-`revision_dirty` was true on pilot rows. Pilot artifacts are at
-`rocky:/tmp/mf1b-regen-q34-20261109/` and are not part of the counted record. See the
-provenance note in `COMMITTED_TIMINGS_RECORD.md`.
+`revision_dirty` was true on pilot rows. Counted rows list `host` `dfe1.elte.hu`. **rocky** is the team's name for the
+rocky-squander worker on host `dfe1.elte.hu`. On the shared
+assistant box, `/workspace/phd/kb/briefs/2026-11-09-mf1b-regen-q34-PILOT/` holds three
+report files (`AGENT_FINAL_REPORT.md`, `PILOT_README.md`, `Q2_Q3_Q4_TABLE.md`) and no
+pilot bundles; sha256 values are in `COMMITTED_TIMINGS_RECORD.md`. On `dfe1.elte.hu`,
+non-durable `/tmp/mf1b-regen-q34-20261109/` pilot bundles and helper files are listed there
+by sha256. The pilot remains non-counted and is not part of the counted record.
 
 ## Acceptance verdicts
 
 | Signal | Verdict | Evidence |
 |--------|---------|----------|
-| REQ-001 / ET-1 row coverage | recorded | 26 identifiers × 3 budgets × 3 routes in each counted bundle and in `COMMITTED_TIMINGS_RECORD.md` |
+| REQ-001 / ET-1 row coverage | recorded | Each counted bundle: 26 identifiers × 3 routes for one budget; total 26 × 3 budgets × 3 routes = 234 rows in `COMMITTED_TIMINGS_RECORD.md` |
 | QA-001 per row | recorded | `qa001_pass` true on all counted rows in the three bundles at C3 |
 | Provenance hygiene | recorded | `revision_dirty` false on counted rows in the three bundles at C3 |
 | Additive budget input (C1) | recorded | `tests/partitioning/evidence/test_mf1b_partition_budget_input.py` in C1 |

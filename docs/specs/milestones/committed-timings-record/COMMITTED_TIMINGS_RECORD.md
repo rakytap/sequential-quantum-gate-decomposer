@@ -15,14 +15,128 @@
 
 ## Provenance note
 
-A guarded q3/q4 run on 2026-11-09 14:15–14:32 CET was a **non-counted pilot** (in-process timing wrapper; `revision_dirty` true on pilot rows). Pilot artifacts remain at `rocky:/tmp/mf1b-regen-q34-20261109/` and are **not** part of this record.
+A guarded q3/q4 run on 2026-11-09 14:15–14:32 CET was a **non-counted pilot** (in-process timing wrapper; `revision_dirty` true on pilot rows). Counted rows list `host` `dfe1.elte.hu`. **rocky** is the team's name for the rocky-squander worker on host `dfe1.elte.hu`. On the shared assistant box, `/workspace/phd/kb/briefs/2026-11-09-mf1b-regen-q34-PILOT/` holds three report files and no pilot bundles: `AGENT_FINAL_REPORT.md` (sha256 `92a449c3ce0d947c2ade9d0d580d6079eeda9b3f713a1d70b92f5d0e0f3c2d05`), `PILOT_README.md` (sha256 `5472a00c4ca4f7f1e46e4c5483c90a57bc3a6f006bd9f83d40b054c19ab022b6`), `Q2_Q3_Q4_TABLE.md` (sha256 `7f6c14cfbdbd6ed7d98a1c07ca634fe0431a4b0c859cc15b847fe7d605e92133`). That briefs folder is not on `dfe1.elte.hu`. On `dfe1.elte.hu`, non-durable `/tmp/mf1b-regen-q34-20261109/` still holds the pilot artifacts used for the counted q3/q4 stop rule, with sha256: pilot q3 bundle `4621670a859398552063156836dd1999e40c9f5f75a5591afc46b673481cd2d4`, pilot q4 bundle `287c33d002ddf6f0058ed57658e41ed8e2e7703ae721edaa9bda3778d6af2618`, `thresholds.json` `3feeddb4b75937a15498c56beb6518df26bc1f13f801f2961e0c4e258fd6d94f`, `live_regen_driver.py` `d8f99ecf5a0aeb54a80bf4df8f54da0be1a841158d4e2dadf3f731131bbd311f`. Those `/tmp` files are not part of this record.
 
-The q2 counted run completed under the original post-hoc 10× envelope stop rule (hybrid timings on twelve dense identifiers exceeded that envelope; q3 and q4 did not run in that session). Counted q3 and q4 were regenerated later under the RM-approved stop rule and unmodified CLI.
+The q2 counted run completed under the original post-hoc 10× envelope stop rule (hybrid timings on twelve dense identifiers exceeded that envelope; q3 and q4 did not run in that session). Counted q3 and q4 were regenerated later under the RM-approved stop rule and unmodified CLI. The q2 10× envelope rule, and the q3/q4 rule (twice the q2 per-repeat maximum per identifier and route, plus the 3600 s watchdog), are stop-and-consult planning checks, not validity criteria for counted rows; validity is QA-001 exactness and provenance (`revision_dirty` false).
 
 ## Separation note
 
 These tables are **current counted rows** for the three recorded partition budgets. The frozen historical speedup-only matrix (Table 2), the Phase-3 34-name package, and other historical bundles are separate and unchanged. This document does not reproduce, merge, or retcon them.
 
+Each counted bundle holds 26 identifiers × 3 routes for one partition budget. Across the three bundles the row total is 26 × 3 budgets × 3 routes = 234 rows.
+
+## Methods
+
+**Timer scope.** The sequential sample timer is `measure_sequential_density_reference` in `benchmarks/density_matrix/performance_evidence/common.py` (lines 390–395): it starts `time.perf_counter()` before `execute_sequential_density_reference`, which performs `validate_runtime_request` and `_validate_runtime_operation_alignment` in `squander/partitioning/noisy_runtime_core.py` (lines 1017–1039) before `circuit.apply_to`. The partitioned sample timer is `runtime_ms` on `NoisyRuntimeExecutionResult` from `execute_partitioned_density` in the same file (lines 839–963): `validate_runtime_request` runs at lines 839–841; `result_start = time.perf_counter()` is at line 842, so partitioned `runtime_ms` does not include request validation.
+
+**Route order per timed repeat.** `_measure_phase31_hybrid_timings` in `benchmarks/density_matrix/performance_evidence/records.py` (lines 445–452) runs, in order: `measure_sequential_density_reference`, `execute_partitioned_density_fused`, `execute_partitioned_density_channel_native_hybrid`.
+
+**Warm-up and repeats.** On the explicit recorded-budget path only, one untimed warm-up triplet precedes the counted loop (`build_phase31_counted_performance_record_for_recorded_budget` in `records.py` lines 749–751 with `apply_untimed_warmup=True`; warm-up body at `records.py` lines 428–432). The default path in `build_phase31_counted_performance_record` (`records.py` line 655) adds no warm-up sample. `PERFORMANCE_EVIDENCE_REPETITIONS` is 3 in `benchmarks/density_matrix/performance_evidence/common.py` (line 59). Reported update-step times are the median of the three timed repeats per route (`statistics.median` in `records.py` at lines 474–479).
+
+**QA-001.** Exactness is evaluated on the last timed repeat only: `_build_mf1b_qa001_exactness_block` in `records.py` (lines 709–729) calls `evaluate_mf1a_qa001` in `benchmarks/density_matrix/correctness_evidence/mf1a_q4_baseline_validation.py` on `last_fused_result` and `last_hybrid_result` from the final repeat (`records.py` lines 797–801; last repeat assignment at lines 459–461). Thresholds from that evaluator: `MF1A_QA001_MATRIX_TOL = 1e-10` for Frobenius norm, max-abs entry, and absolute trace deviation (`mf1a_q4_baseline_validation.py` lines 48, 128–137); `MF1A_QA001_LAMBDA_MIN_FLOOR = -1e-12` for `lambda_min` (lines 49, 159–160); finite entries and finite residuals must pass; eigenvalues must be finite; failure order is the `checks` tuple (lines 165–173).
+
+## Runner decision fields (out of scope for this record)
+
+`_phase31_hybrid_pilot_decision` in `benchmarks/density_matrix/performance_evidence/records.py` (lines 397–418) and `build_phase31_decision_summary` in the same file populate bundle and per-row hybrid-versus-fused decision material. These keys are not part of this record and must not be quoted: top-level `decision_summary`; bundle `summary` fields `phase3_sufficient_rows`, `phase31_justified_rows`, `phase31_not_justified_yet_rows`; inside `decision_summary`, `break_even_table`, `justification_map`, `representative_review_cases`; on each case row, `decision_class` and `diagnosis_tag`.
+
+## Stop rule and counted commands
+
+**q2 (first session).** Post-run planning check: per identifier and route, no single per-repeat sample may exceed 391.609 ms at width 8 or 10810.339 ms at width 10 (`/tmp/mf1b-regen-20261109/validate_budget_bundle.py`, constants `LIMIT_W8` and `LIMIT_W10`). That check is a planning rule, not a validity criterion. Invocation under a remaining wall-clock budget inside `/tmp/mf1b-regen-20261109/run_regen.sh` (sha256 `826b37b4bcd4d672a5eaa41adab20b367142caee50a2bea3e5a467daf161f1d7`):
+
+Source: `/tmp/mf1b-regen-20261109/run_regen.sh`
+
+```bash
+  timeout --foreground "${remaining}s" conda run -n qgd --no-capture-output \
+    python benchmarks/density_matrix/performance_evidence/phase31_counted_matrix_validation.py \
+    --recorded-partition-budget "$budget" \
+    --output-dir "$outdir" \
+    2>&1 | tee "$log"
+```
+
+**q3/q4 (counted session).** Planning check: per identifier and route, each per-repeat sample must not exceed `threshold_ms` in `/tmp/mf1b-regen-q34-20261109/thresholds.json` (sha256 `3feeddb4b75937a15498c56beb6518df26bc1f13f801f2961e0c4e258fd6d94f`), where `threshold_ms = 2 * max(q2_per_repeat_sample_ms)` per workload and route key (field `rule` in that file). That check is a planning rule, not a validity criterion. It ran after each budget via `validate_counted_bundle.py` (sha256 `1577985302073ebd4ce66343600583e2f41cc4c97c9e3bc54c425ac698cfc791`), which also stops on a thresholds file whose `source_bundle_sha256` does not match the committed q2 bundle, on a case count other than 26, on `revision_dirty` true, or on `qa001_exactness_pass` false. An external `timeout --foreground 3600s` wrapped the counted driver (`run_counted_tmux.sh`, sha256 `9e4db9a3875defba53854831951e6e30a473206bf933e7cd0b12bd37e57ccfe9`).
+
+**Unscripted tree steps (facts, not quoted commands).** At 2026-11-09 15:09:21 CET (directory ctime 09:09:21 −0500 on `dfe1.elte.hu`), before the counted q3 run start at 15:09:48 CET in `run_manifest.txt`, the in-tree q2 bundle and the two in-tree pilot bundles were moved out of `benchmarks/density_matrix/artifacts/performance_evidence/phase31_counted_matrix/` to `/tmp/mf1b-counted-20261109/span_budget_q2/` and `/tmp/mf1b-regen-q34-20261109/PILOT_in_tree_bundles/span_budget_q{3,4}/`. At 2026-11-09 16:03:00 CET (directory ctime 10:03:00 −0500 on `dfe1.elte.hu`), the three counted bundles were copied from `/tmp/mf1b-counted-20261109/span_budget_q{2,3,4}/` into the repo path for commit C3; file sha256 values match the run summary table above.
+
+Source: `/tmp/mf1b-counted-20261109/run_manifest.txt` (sha256 `bf74ec53733fdad70f6f945a5037ee106bc66b8a749d628e484f2a2cd816887c`)
+
+```text
+head=d2a13fe95d53014d8d21fa76355c8f7a873ab10e
+start_cet=2026-11-09 15:09:48 CET
+budget_start budget=span_budget_q3 cet=2026-11-09 15:09:48 CET
+budget_end budget=span_budget_q3 cet=2026-11-09 15:18:54 CET wall_sec=546 exit=0
+850f96231fb09e6e221b4aaea74ec683ef082701c4b248336bfff28d6993c2b5  /tmp/mf1b-counted-20261109/span_budget_q3/phase31_counted_matrix_bundle.json
+porcelain_after_span_budget_q3=0
+budget_start budget=span_budget_q4 cet=2026-11-09 15:18:56 CET
+budget_end budget=span_budget_q4 cet=2026-11-09 15:27:06 CET wall_sec=490 exit=0
+1bd0ef2136b5271fdc0b7cc093a6e00a056f257aefc62f41064172af49d302e3  /tmp/mf1b-counted-20261109/span_budget_q4/phase31_counted_matrix_bundle.json
+porcelain_after_span_budget_q4=0
+end_cet=2026-11-09 15:27:08 CET
+porcelain_final=0
+```
+
+Source: `/tmp/mf1b-counted-20261109/run_counted_tmux.sh`
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+export TZ=Europe/Budapest
+ARCHIVE=/tmp/mf1b-counted-20261109
+chmod +x "$ARCHIVE/run_counted.sh"
+echo "watchdog_start_cet=$(date '+%Y-%m-%d %H:%M:%S %Z')" | tee "$ARCHIVE/watchdog.log"
+set +e
+timeout --foreground 3600s "$ARCHIVE/run_counted.sh" 2>&1 | tee -a "$ARCHIVE/watchdog.log"
+rc=${PIPESTATUS[0]}
+set -e
+echo "watchdog_exit=$rc cet=$(date '+%Y-%m-%d %H:%M:%S %Z')" | tee -a "$ARCHIVE/watchdog.log"
+exit "$rc"
+```
+
+Source: `/tmp/mf1b-counted-20261109/run_counted.sh` (sha256 `a01e3d449468d72c4df6d329e70c1670e6853a34a8993f6b73143c4af975eec7`)
+
+```bash
+BASE="$REPO/benchmarks/density_matrix/artifacts/performance_evidence/phase31_counted_matrix"
+```
+
+```bash
+  local outdir="$BASE/$budget"
+  local archdir="$ARCHIVE/$budget"
+  mkdir -p "$outdir" "$archdir"
+```
+
+```bash
+  local bundle="$outdir/phase31_counted_matrix_bundle.json"
+```
+
+```bash
+  conda run -n qgd --no-capture-output python "$RUNNER" \
+    --recorded-partition-budget "$budget" \
+    --output-dir "$outdir" \
+    2>&1 | tee "$log"
+```
+
+```bash
+  if ! conda run -n qgd --no-capture-output python "$ARCHIVE/validate_counted_bundle.py" "$bundle"; then
+    echo "STOP post-check budget=$budget" | tee -a "$MANIFEST"
+    save_failing_rows "$bundle" "$budget"
+    mv "$bundle" "$archdir/phase31_counted_matrix_bundle.json"
+    exit 5
+  fi
+  mv "$bundle" "$archdir/phase31_counted_matrix_bundle.json"
+  sha256sum "$archdir/phase31_counted_matrix_bundle.json" | tee -a "$MANIFEST"
+  rmdir "$outdir" 2>/dev/null || true
+```
+
+```bash
+run_budget span_budget_q3
+porcelain=$(git status --porcelain --untracked-files=all | wc -l)
+if [[ "$porcelain" -ne 0 ]]; then
+  echo "STOP porcelain not empty before q4: $porcelain" | tee -a "$MANIFEST"
+  git status --porcelain --untracked-files=all | tee -a "$MANIFEST"
+  exit 6
+fi
+
+run_budget span_budget_q4
+```
 ## span_budget_q2
 
 Bundle path: `benchmarks/density_matrix/artifacts/performance_evidence/phase31_counted_matrix/span_budget_q2/phase31_counted_matrix_bundle.json`
