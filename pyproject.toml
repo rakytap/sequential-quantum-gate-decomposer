@@ -2,7 +2,8 @@
 requires = [
     "setuptools>=40.8.0",
     "wheel",
-    "scikit-build",
+    # setup.py and the CI build steps use the classic scikit-build backend.
+    "scikit-build<1",
     "scipy", 
     "numpy",
     "pybind11",
