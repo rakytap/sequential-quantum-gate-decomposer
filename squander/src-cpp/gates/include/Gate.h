@@ -113,6 +113,9 @@ protected:
     /// list of child gates to be applied after this current gate
     std::vector<Gate*> children;
 
+    // Gates with small in-place kernel writers may reuse thread-local scratch.
+    virtual bool uses_inplace_kernel() const { return false; }
+
 private:
 
     /// Matrix of the operation

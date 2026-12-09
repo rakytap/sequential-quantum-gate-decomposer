@@ -32,7 +32,8 @@ limitations under the License.
 @brief A class representing a RXX gate.
 */
 class RXX: public Gate {
-
+protected:
+    bool uses_inplace_kernel() const override { return true; }
 
 public:
 
