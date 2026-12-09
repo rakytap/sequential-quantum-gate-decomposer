@@ -113,6 +113,30 @@ QBIT_NUMS_ALL = QBIT_NUMS_SMALL + QBIT_NUMS_MEDIUM
 RECT_COLS_MAX = 32
 
 
+@pytest.mark.parametrize("gate", ["CR", "CROT"])
+def test_remap_controlled_rotation_to_smaller_circuit(gate):
+    source = Circuit(3)
+    getattr(source, f"add_{gate}")(2, 0)
+    remapped = source.Remap_Qbits({2: 0, 0: 1}, 2)
+
+    reference = Circuit(2)
+    getattr(reference, f"add_{gate}")(0, 1)
+    params = _params64(reference.get_Parameter_Num())
+    np.testing.assert_allclose(remapped.get_Matrix(params), reference.get_Matrix(params), atol=1e-12)
+
+
+@pytest.mark.parametrize("gate", ["CRX", "CRZ"])
+def test_resize_circuit_containing_controlled_rotation(gate):
+    circuit = Circuit(3)
+    getattr(circuit, f"add_{gate}")(1, 0)
+    circuit.set_Qbit_Num(2)
+
+    reference = Circuit(2)
+    getattr(reference, f"add_{gate}")(1, 0)
+    params = _params64(reference.get_Parameter_Num())
+    np.testing.assert_allclose(circuit.get_Matrix(params), reference.get_Matrix(params), atol=1e-12)
+
+
 class TestApplyToFloat64:
     """Apply_to float64: unitary and state-vector correctness."""
 

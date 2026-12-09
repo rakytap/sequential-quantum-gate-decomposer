@@ -7,9 +7,12 @@ import zipfile
 import shutil
 from pathlib import Path
 
-from squander.gates import gates_Wrapper as gate
-SUPPORTED_GATES = {x for n in dir(gate) for x in (getattr(gate, n),) if not n.startswith("_") and issubclass(x, gate.Gate) and n != "Gate"}
-SUPPORTED_GATES_NAMES = {n for n in dir(gate) if not n.startswith("_") and issubclass(getattr(gate, n), gate.Gate) and n != "Gate"}
+from squander.utils import gate_classes
+
+_gate_classes = gate_classes()
+SUPPORTED_GATES = set(_gate_classes.values())
+SUPPORTED_GATES_NAMES = set(_gate_classes)
+
 
 def download_and_collect_qasm(repo_urls):
     """

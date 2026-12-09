@@ -36,7 +36,7 @@ limitations under the License.
 class CZ: public Z {
 
 protected:
-
+    bool uses_inplace_kernel() const override { return false; }
 
 public:
 
