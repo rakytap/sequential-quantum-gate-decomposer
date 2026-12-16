@@ -119,6 +119,29 @@ def get_unitary_from_qiskit_circuit_operator(circuit: QuantumCircuit):
     return Operator(circuit).to_matrix()
 
 
+def gate_classes() -> dict[str, type]:
+    """Return the concrete gate classes exposed by the native Python wrapper."""
+    from squander.gates import gates_Wrapper
+
+    return {
+        name: gate
+        for name, gate in vars(gates_Wrapper).items()
+        if not name.startswith("_")
+        and name != "Gate"
+        and isinstance(gate, type)
+        and issubclass(gate, gates_Wrapper.Gate)
+    }
+
+
+def qiskit_basis_gates(*, exclude: tuple[str, ...] = ()) -> set[str]:
+    """Return the wrapped basis names accepted by Qiskit's transpiler."""
+    return {
+        name.lower().replace("cnot", "cx")
+        for name in gate_classes()
+        if name not in ("CROT", "CR", "SYC", "Permutation") and name not in exclude
+    }
+
+
 def qasm_to_squander_circuit(filename: str, return_transpiled=False):
     """
     Converts a QASM file to a SQUANDER circuit
@@ -134,18 +157,10 @@ def qasm_to_squander_circuit(filename: str, return_transpiled=False):
     """
 
     qc = qiskit.QuantumCircuit.from_qasm_file(filename)
-    from squander.gates import gates_Wrapper as gate
-
-    SUPPORTED_GATES_NAMES = {
-        n.lower().replace("cnot", "cx")
-        for n in dir(gate)
-        if not n.startswith("_")
-        and issubclass(getattr(gate, n), gate.Gate)
-        and n not in ("Gate", "CROT", "CR", "SYC","Permutation")
-    }
-    if any(gate.operation.name not in SUPPORTED_GATES_NAMES for gate in qc.data):
+    basis = qiskit_basis_gates()
+    if any(gate.operation.name not in basis for gate in qc.data):
         qc_transpiled = qiskit.transpile(
-            qc, basis_gates=SUPPORTED_GATES_NAMES, optimization_level=0
+            qc, basis_gates=basis, optimization_level=0
         )
     else:
         qc_transpiled = qc
@@ -170,6 +185,7 @@ def CompareCircuits(
     initial_mapping=None,
     final_mapping=None,
     is_f32: bool = False,
+    report_overlap: bool = True,
 ):
     """
     Call to test if the two circuits give the same state transformation upon a random input state
@@ -190,6 +206,9 @@ def CompareCircuits(
         tolerance ( float, optional) The tolerance of the comparision when the inner product of the resulting states is matched to unity.
 
         is_f32 ( bool, optional) Use float32/complex64 state evolution.
+
+        report_overlap ( bool, optional) Print the measured overlap. Validation
+        still raises on failure when this is false.
 
 
     Return:
@@ -258,7 +277,8 @@ def CompareCircuits(
         )
 
     overlap = np.sum(transformed_state_1.conj() * transformed_state_2)
-    print("Circuit overlap: ", np.abs(overlap))
+    if report_overlap:
+        print("Circuit overlap: ", np.abs(overlap))
 
     assert (1 - np.abs(overlap)) < tolerance, 1 - np.abs(overlap)
 
@@ -453,6 +473,138 @@ def invert_circuit(circ: Circuit, parameters: np.ndarray):
     return inv_circuit, inv_parameters
 
 
+# Gate counts for the decompositions in circuit_to_CNOT_basis.
+# Native single-qubit gates and CNOT map to themselves.
+_GATE_DECOMPOSITION = {
+    # --- native gates (do not decompose) ---
+    "CNOT":  {"CNOT": 1},
+    "H":     {"H": 1},
+    "X":     {"X": 1},
+    "Y":     {"Y": 1},
+    "Z":     {"Z": 1},
+    "S":     {"S": 1},
+    "Sdg":   {"Sdg": 1},
+    "T":     {"T": 1},
+    "Tdg":   {"Tdg": 1},
+    "SX":    {"SX": 1},
+    "SXdg":  {"SXdg": 1},
+    "RX":    {"RX": 1},
+    "RY":    {"RY": 1},
+    "RZ":    {"RZ": 1},
+    "R":     {"R": 1},
+    "U1":    {"U1": 1},
+    "U2":    {"U2": 1},
+    "U3":    {"U3": 1},
+    # --- decomposed gates (counts from circuit_to_CNOT_basis) ---
+    "CH":    {"CNOT": 1, "RY": 2},                                    # RY + CNOT + RY
+    "CZ":    {"CNOT": 1, "H": 2},                                      # H + CNOT + H
+    "SYC":   {"CNOT": 3, "U1": 3},                                     # U1 + U1 + CNOT + U1 + CNOT + CNOT
+    "CRY":   {"CNOT": 2, "RY": 2},                                     # CNOT + RY + CNOT + RY
+    "CU":    {"CNOT": 2, "U1": 1, "RZ": 3, "RY": 2},                  # U1 + RZ + RY + CNOT + RY + RZ + CNOT + RZ
+    "CR":    {"CNOT": 2, "RZ": 2, "RY": 2},                            # RZ + CNOT + RY + CNOT + RY + RZ
+    "CROT":  {"CNOT": 2, "RZ": 3, "RY": 2},                            # RZ + RY + CNOT + RZ + CNOT + RY + RZ
+    "CRX":   {"CNOT": 2, "H": 2, "RZ": 2},                             # H + CNOT + RZ + CNOT + RZ + H
+    "CRZ":   {"CNOT": 2, "RZ": 2},                                     # CNOT + RZ + CNOT + RZ
+    "CP":    {"CNOT": 2, "U1": 3},                                     # U1 + CNOT + U1 + CNOT + U1
+    "CCX":   {"CNOT": 6, "H": 2, "T": 4, "Tdg": 3},                   # standard Toffoli: 6 CNOTs + 9 single-qubit
+    "CSWAP": {"CNOT": 7, "H": 1, "T": 5, "Tdg": 2, "SX": 1, "Sdg": 1, "S": 1},  # Fredkin
+    "SWAP":  {"CNOT": 3},                                              # CNOT + CNOT + CNOT
+    "RXX":   {"CNOT": 2, "RX": 1},                                     # CNOT + RX + CNOT
+    "RYY":   {"CNOT": 2, "RX": 4, "RZ": 1},                            # RX + RX + CNOT + RZ + CNOT + RX + RX
+    "RZZ":   {"CNOT": 2, "RZ": 1},                                     # CNOT + RZ + CNOT
+}
+
+# Backward-compatible: CNOT-equivalent cost (number of CNOTs in decomposition).
+CNOT_COUNT_DICT = {g: d.get("CNOT", 0) for g, d in _GATE_DECOMPOSITION.items()}
+
+
+def CNOTGateCount(circ: Circuit, max_gates: int = 0) -> int:
+    """Compute weighted two-qubit gate count for a circuit.
+
+    The base count is the CNOT-equivalent cost derived from ``CNOT_COUNT_DICT``.
+    When ``max_gates > 0``, the function returns a weighted scalar score:
+    ``two_qubit_cost * max_gates + single_qubit_gate_count``.
+    This is lexicographic only when ``max_gates`` is strictly greater than the
+    largest possible difference in single-qubit counts.
+
+    Args:
+        circ: Squander circuit representation.
+        max_gates: Weight multiplier for the two-qubit cost term.
+
+    Returns:
+        Integer gate-cost score used by optimization heuristics.
+    """
+    assert isinstance(circ, Circuit), \
+        "The input parameters should be an instance of Squander Circuit"
+    gate_counts = circ.get_Gate_Nums()
+    num_cnots = sum(
+        CNOT_COUNT_DICT.get(gate, 0) * count for gate, count in gate_counts.items()
+    )
+    if max_gates > 0:
+        return num_cnots * max_gates + sum(
+            y for x, y in gate_counts.items() if CNOT_COUNT_DICT.get(x, -1) <= 0
+        )
+    return num_cnots
+
+
+def SingleQubitGateCount(circ: Circuit) -> int:
+    """Count single-qubit gates in a circuit (U3, H, RX, RY, RZ, etc.).
+
+    Uses _GATE_DECOMPOSITION to count non-CNOT gates in each gate's breakdown.
+
+    Args:
+        circ: Squander circuit representation.
+
+    Returns:
+        Total number of single-qubit gate operations when fully decomposed.
+    """
+    return _decomposed_single_qubit_count(circ.get_Gate_Nums())
+
+
+def _decomposed_single_qubit_count(gate_counts: dict) -> int:
+    return sum(
+        count * sum(
+            number
+            for name, number in _GATE_DECOMPOSITION.get(gate, {}).items()
+            if name != "CNOT"
+        )
+        for gate, count in gate_counts.items()
+    )
+
+
+def TotalRawGateCount(circ: Circuit) -> int:
+    """Total number of raw gate operations (single-qubit + multi-qubit).
+
+    Args:
+        circ: Squander circuit representation.
+
+    Returns:
+        Total gate operation count.
+    """
+    return sum(circ.get_Gate_Nums().values())
+
+
+def CircuitGateStats(circ: Circuit) -> dict:
+    """Return comprehensive gate statistics for a circuit.
+
+    Uses _GATE_DECOMPOSITION to compute fully-decomposed gate counts.
+
+    Returns dict with keys: cnot_equiv, single_qubit, total_raw, qubits,
+    and gate_breakdown (per-gate-type raw counts).
+    """
+    gate_counts = circ.get_Gate_Nums()
+    cnot_equiv = sum(
+        CNOT_COUNT_DICT.get(g, 0) * c for g, c in gate_counts.items()
+    )
+    total = sum(gate_counts.values())
+    return {
+        "cnot_equiv": cnot_equiv,
+        "single_qubit": _decomposed_single_qubit_count(gate_counts),
+        "total_raw": total,
+        "qubits": circ.get_Qbit_Num(),
+        "gate_breakdown": dict(gate_counts),
+    }
+
 def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
     """
     Call to transpile a SQUANDER circuit to CNOT basis
@@ -501,7 +653,7 @@ def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
                     + gate.get_Parameter_Num()
                 ],
             )
-            circuit.add_Gate(subcircuit)
+            circuit.add_Circuit(subcircuit)
             params.append(subparams)
         elif isinstance(gate, CH):
             circuit.add_RY(gate.get_Target_Qbit())
@@ -740,9 +892,8 @@ def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
                 ]
             )
 
-    if not params:
-        return circuit, np.array([])
-    return circuit, np.concatenate(params)
+    flat_parameters = np.concatenate(params) if params else np.empty(0, dtype=np.float64)
+    return circuit.get_Flat_Circuit(), flat_parameters
 
 
 def test_circuit_to_CNOT_basis():

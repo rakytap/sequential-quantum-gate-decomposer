@@ -17,6 +17,9 @@
 All constant and rotation single-qubit gates inherit from U3.
 */
 class U3: public Gate {
+protected:
+    bool uses_inplace_kernel() const override { return true; }
+
 public:
     U3();
     U3(int qbit_num_in, int target_qbit_in);

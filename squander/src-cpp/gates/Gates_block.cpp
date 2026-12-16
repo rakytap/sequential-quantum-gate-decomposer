@@ -21,6 +21,8 @@ limitations under the License.
 */
 
 #include <deque>
+#include <memory>
+#include <algorithm>
 #include <set>
 #include <tbb/enumerable_thread_specific.h>
 #include "CU.h"
@@ -565,6 +567,259 @@ static void build_suffix_gates(
         }
         else {
             operation->apply_from_right_inner(parameters_mtx, precomputed_sincos_loc, suffix);
+        }
+    }
+}
+
+struct TraceGateOperation {
+    Gate* gate;
+    int parameter_start;
+};
+
+static void append_trace_operation(Gate* gate, int parameter_start,
+                                   std::vector<TraceGateOperation>& operations) {
+    if (gate->get_type() != BLOCK_OPERATION) {
+        operations.push_back({gate, parameter_start});
+        return;
+    }
+    Gates_block* block = static_cast<Gates_block*>(gate);
+    const int count = block->get_gate_num();
+    for (int index = 0; index < count; ++index) {
+        Gate* child = block->get_gate(index);
+        append_trace_operation(child,
+            parameter_start + child->get_parameter_start_idx(), operations);
+    }
+}
+
+struct TraceGateView {
+    const std::vector<Gate*>& gates;
+    const std::vector<TraceGateOperation>* flattened;
+
+    size_t size() const { return flattened ? flattened->size() : gates.size(); }
+    TraceGateOperation operator[](size_t index) const {
+        if (flattened) return (*flattened)[index];
+        Gate* gate = gates[index];
+        return {gate, gate->get_parameter_start_idx()};
+    }
+};
+
+template<typename MatrixType, typename ParametersType>
+static void build_trace_forward_inputs(
+    const TraceGateView& operations, MatrixType& input,
+    ParametersType& parameters, const ParametersType& precomputed_sincos,
+    int parallel, std::vector<MatrixType>& forward_inputs) {
+    forward_inputs.resize(operations.size());
+    if (operations.size() == 0) return;
+    input.copy_to(forward_inputs[0]);
+    for (size_t index = 0; index + 1 < operations.size(); ++index) {
+        forward_inputs[index].copy_to(forward_inputs[index + 1]);
+        const TraceGateOperation entry = operations[index];
+        Gate* gate = entry.gate;
+        const int count = gate->get_parameter_num();
+        if (count == 0) {
+            gate->apply_to(forward_inputs[index + 1], parallel);
+        } else {
+            ParametersType local_parameters(parameters.get_data() + entry.parameter_start, 1, count);
+            ParametersType local_sincos(precomputed_sincos.get_data() + 2 * entry.parameter_start, count, 2);
+            if (gate->get_type() == ADAPTIVE_OPERATION) {
+                gate->apply_to(local_parameters, forward_inputs[index + 1], parallel);
+            } else {
+                gate->apply_to_inner(local_parameters, local_sincos, forward_inputs[index + 1], parallel);
+            }
+        }
+    }
+}
+
+template<typename MatrixType>
+struct TraceDerivativeWorkspace {
+    std::vector<MatrixType> forward_inputs;
+    std::vector<MatrixType> gate_gradients;
+    std::vector<TraceGateOperation> operations;
+    MatrixType local_input;
+    MatrixType derivative_kernel;
+    MatrixType suffix;
+};
+
+template<typename MatrixType, typename ParametersType>
+static void apply_to_trace_derivatives_impl(
+    const std::vector<Gate*>& gates,
+    int parameter_count,
+    int matrix_size,
+    ParametersType& parameters,
+    const ParametersType& precomputed_sincos,
+    MatrixType& input,
+    int parallel,
+    MatrixType* output,
+    std::vector<QGD_Complex16>& traces,
+    MatrixType* suffix_seed = nullptr) {
+
+    traces.resize(static_cast<size_t>(parameter_count));
+    for (auto& trace : traces) {
+        trace.real = 0.0;
+        trace.imag = 0.0;
+    }
+    if (gates.empty()) {
+        if (output != nullptr) {
+            input.copy_to(*output);
+        }
+        return;
+    }
+
+    static tbb::enumerable_thread_specific<std::deque<TraceDerivativeWorkspace<MatrixType>>> workspace_tls;
+    std::deque<TraceDerivativeWorkspace<MatrixType>>& workspaces = workspace_tls.local();
+    int& depth = gates_block_derivative_depth.local();
+    if (workspaces.size() <= static_cast<size_t>(depth)) {
+        workspaces.resize(static_cast<size_t>(depth) + 1);
+    }
+    TraceDerivativeWorkspace<MatrixType>& workspace = workspaces[static_cast<size_t>(depth)];
+    struct DepthGuard {
+        int& depth;
+        explicit DepthGuard(int& value) : depth(value) { ++depth; }
+        ~DepthGuard() { --depth; }
+    } guard(depth);
+
+    // Differentiate a primitive once, rather than rebuilding the same
+    // prefixes/suffixes at every nesting level. Offsets live in this view;
+    // do not mutate the shared gates' relative parameter_start_idx metadata.
+    const bool nested = std::any_of(gates.begin(), gates.end(), [](Gate* gate) {
+        return gate->get_type() == BLOCK_OPERATION;
+    });
+    if (nested) {
+        workspace.operations.clear();
+        for (Gate* gate : gates) {
+            append_trace_operation(gate, gate->get_parameter_start_idx(), workspace.operations);
+        }
+    }
+    const TraceGateView operations{gates, nested ? &workspace.operations : nullptr};
+    if (operations.size() == 0) {
+        if (output != nullptr) input.copy_to(*output);
+        return;
+    }
+    build_trace_forward_inputs(operations, input, parameters, precomputed_sincos,
+                               parallel, workspace.forward_inputs);
+    if (output != nullptr) {
+        workspace.forward_inputs.back().copy_to(*output);
+        const TraceGateOperation last_entry = operations[operations.size() - 1];
+        Gate* last = last_entry.gate;
+        const int last_parameter_count = last->get_parameter_num();
+        if (last_parameter_count == 0) {
+            last->apply_to(*output, parallel);
+        }
+        else {
+            const int start = last_entry.parameter_start;
+            ParametersType local_parameters(parameters.get_data() + start, 1, last_parameter_count);
+            ParametersType local_sincos(precomputed_sincos.get_data() + 2 * start, last_parameter_count, 2);
+            if (last->get_type() == ADAPTIVE_OPERATION) {
+                last->apply_to(local_parameters, *output, parallel);
+            }
+            else {
+                last->apply_to_inner(local_parameters, local_sincos, *output, parallel);
+            }
+        }
+    }
+
+    if (parameter_count == 0) {
+        return;
+    }
+    if (suffix_seed != nullptr) {
+        suffix_seed->copy_to(workspace.suffix);
+    }
+    else {
+        reset_identity(workspace.suffix, matrix_size);
+    }
+    for (size_t gate_idx = operations.size(); gate_idx-- > 0;) {
+        const TraceGateOperation entry = operations[gate_idx];
+        Gate* gate = entry.gate;
+        const int gate_parameter_count = gate->get_parameter_num();
+        const int start = entry.parameter_start;
+        if (gate_parameter_count > 0) {
+            const int target = gate->get_target_qbit();
+            if (gate->get_type() == U3_OPERATION && gate_parameter_count == 3 &&
+                target >= 0 && (1 << target) < matrix_size) {
+                // Tr(suffix * dU3 * prefix) depends on just a 2x2 environment.
+                // Contract it once rather than materializing three full derivative matrices.
+                const MatrixType& prefix = workspace.forward_inputs[gate_idx];
+                const int target_mask = 1 << target;
+                double environment_real[4] = {};
+                double environment_imag[4] = {};
+                for (int base = 0; base < matrix_size; ++base) {
+                    if (base & target_mask) {
+                        continue;
+                    }
+                    for (int row = 0; row < matrix_size; ++row) {
+                        for (int output_bit = 0; output_bit < 2; ++output_bit) {
+                            const int column = base | (output_bit * target_mask);
+                            const auto& left = workspace.suffix[row * workspace.suffix.stride + column];
+                            for (int input_bit = 0; input_bit < 2; ++input_bit) {
+                                const int input_row = base | (input_bit * target_mask);
+                                const auto& right = prefix[input_row * prefix.stride + row];
+                                const int index = 2 * output_bit + input_bit;
+                                environment_real[index] += static_cast<double>(left.real) * right.real -
+                                    static_cast<double>(left.imag) * right.imag;
+                                environment_imag[index] += static_cast<double>(left.real) * right.imag +
+                                    static_cast<double>(left.imag) * right.real;
+                            }
+                        }
+                    }
+                }
+                ParametersType local_sincos(precomputed_sincos.get_data() + 2 * start,
+                                            gate_parameter_count, 2);
+                for (int parameter_idx = 0; parameter_idx < gate_parameter_count; ++parameter_idx) {
+                    gate->derivative_kernel_to(local_sincos, parameter_idx, workspace.derivative_kernel);
+                    double real = 0.0;
+                    double imag = 0.0;
+                    for (int output_bit = 0; output_bit < 2; ++output_bit) {
+                        for (int input_bit = 0; input_bit < 2; ++input_bit) {
+                            const int index = 2 * output_bit + input_bit;
+                            const auto& kernel = workspace.derivative_kernel[
+                                output_bit * workspace.derivative_kernel.stride + input_bit];
+                            real += environment_real[index] * kernel.real - environment_imag[index] * kernel.imag;
+                            imag += environment_real[index] * kernel.imag + environment_imag[index] * kernel.real;
+                        }
+                    }
+                    QGD_Complex16& trace = traces[static_cast<size_t>(start) + parameter_idx];
+                    trace.real = real;
+                    trace.imag = imag;
+                }
+            }
+            else {
+                ParametersType local_parameters(parameters.get_data() + start, 1, gate_parameter_count);
+                workspace.forward_inputs[gate_idx].copy_to(workspace.local_input);
+                gate->apply_derivate_to(local_parameters, workspace.local_input, parallel, workspace.gate_gradients);
+                for (size_t parameter_idx = 0; parameter_idx < workspace.gate_gradients.size(); ++parameter_idx) {
+                    const MatrixType& derivative = workspace.gate_gradients[parameter_idx];
+                    double real = 0.0;
+                    double imag = 0.0;
+                    for (int row = 0; row < matrix_size; ++row) {
+                        for (int col = 0; col < matrix_size; ++col) {
+                            const auto& a = workspace.suffix[row * workspace.suffix.stride + col];
+                            const auto& b = derivative[col * derivative.stride + row];
+                            real += static_cast<double>(a.real) * b.real - static_cast<double>(a.imag) * b.imag;
+                            imag += static_cast<double>(a.real) * b.imag + static_cast<double>(a.imag) * b.real;
+                        }
+                    }
+                    QGD_Complex16& trace = traces[static_cast<size_t>(start) + parameter_idx];
+                    trace.real = real;
+                    trace.imag = imag;
+                }
+            }
+        }
+
+        if (gate_idx == 0) {
+            break;
+        }
+        if (gate_parameter_count == 0 && gate->get_type() != BLOCK_OPERATION) {
+            gate->apply_from_right(workspace.suffix);
+        }
+        else {
+            ParametersType local_parameters(parameters.get_data() + start, 1, gate_parameter_count);
+            ParametersType local_sincos(precomputed_sincos.get_data() + 2 * start, gate_parameter_count, 2);
+            if (gate->get_type() == ADAPTIVE_OPERATION) {
+                gate->apply_from_right(local_parameters, workspace.suffix);
+            }
+            else {
+                gate->apply_from_right_inner(local_parameters, local_sincos, workspace.suffix);
+            }
         }
     }
 }
@@ -1411,6 +1666,20 @@ Gates_block::apply_to_combined_inner( Matrix_real_float& parameters_mtx_in, cons
             }
         );
     }
+}
+
+
+void
+Gates_block::apply_to_trace_derivatives( Matrix_real& parameters_mtx, Matrix& input, int parallel, Matrix& output, std::vector<QGD_Complex16>& traces ) {
+    Matrix_real precomputed_sincos = precompute_block_sincos(parameters_mtx);
+    apply_to_trace_derivatives_impl(gates, parameter_num, matrix_size, parameters_mtx, precomputed_sincos, input, parallel, &output, traces);
+}
+
+
+void
+Gates_block::apply_to_trace_derivatives( Matrix_real_float& parameters_mtx, Matrix_float& input, int parallel, Matrix_float& output, std::vector<QGD_Complex16>& traces ) {
+    Matrix_real_float precomputed_sincos = precompute_block_sincos(parameters_mtx);
+    apply_to_trace_derivatives_impl(gates, parameter_num, matrix_size, parameters_mtx, precomputed_sincos, input, parallel, &output, traces);
 }
 
 
@@ -3065,117 +3334,56 @@ Gates_block::create_remapped_circuit( const std::map<int, int>& qbit_map ) {
 */
 Gates_block* 
 Gates_block::create_remapped_circuit( const std::map<int, int>& qbit_map, const int qbit_num_ ) {
-
-
-    Gates_block* ret = new Gates_block( qbit_num_ );
-    for(std::vector<Gate*>::iterator it = gates.begin(); it != gates.end(); ++it) {
-
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION:
-        case U3_OPERATION: case RY_OPERATION:
-        case CRY_OPERATION: case RX_OPERATION:
-        case CRX_OPERATION: case CRZ_OPERATION:
-        case CP_OPERATION: case SWAP_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case H_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case CU_OPERATION:
-        case RXX_OPERATION: case RYY_OPERATION:
-        case RZZ_OPERATION: case SXDG_OPERATION:
-        {
-            Gate* cloned_op = op->clone();
-
-            if ( qbit_num_ > qbit_num ) {
-                // qbit num needs to be set in prior to avoid conflict
-                cloned_op->set_qbit_num( qbit_num_ );
-            }
-
-            // Handle target qubits (both single and vector-based)
-            std::vector<int> target_qbits = cloned_op->get_target_qbits();
-            if (!target_qbits.empty()) {
-                // Vector-based targets (SWAP, CSWAP, etc.)
-                std::vector<int> remapped_targets;
-                for (int target_qbit : target_qbits) {
-                    if (qbit_map.find(target_qbit) != qbit_map.end()) {
-                        remapped_targets.push_back(qbit_map.at(target_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing target qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-                cloned_op->set_target_qbits(remapped_targets);
-            } else {
-                // Legacy single target qubit
-                int target_qbit = cloned_op->get_target_qbit();
-                if (target_qbit != -1) {
-                    if (qbit_map.find(target_qbit) != qbit_map.end()) {
-                        cloned_op->set_target_qbit(qbit_map.at(target_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing target qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-            }
-
-            // Handle control qubits (both single and vector-based)
-            std::vector<int> control_qbits = cloned_op->get_control_qbits();
-            if (!control_qbits.empty()) {
-                // Vector-based controls (CCX, CSWAP, etc.)
-                std::vector<int> remapped_controls;
-                for (int control_qbit : control_qbits) {
-                    if (qbit_map.find(control_qbit) != qbit_map.end()) {
-                        remapped_controls.push_back(qbit_map.at(control_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing control qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-                cloned_op->set_control_qbits(remapped_controls);
-            } else {
-                // Legacy single control qubit
-                int control_qbit = cloned_op->get_control_qbit();
-                if (control_qbit != -1) {
-                    if (qbit_map.find(control_qbit) != qbit_map.end()) {
-                        cloned_op->set_control_qbit(qbit_map.at(control_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing control qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-            }
-
-            if ( qbit_num_ < qbit_num ) {
-                // qbit num needs to be set post to avoid conflict
-                cloned_op->set_qbit_num( qbit_num_ );
-            }
-
-            ret->add_gate( cloned_op );
-
-            break;
+    auto ret = std::make_unique<Gates_block>(qbit_num_);
+    const auto remap = [&qbit_map](int qubit, const char* role) {
+        const auto mapped = qbit_map.find(qubit);
+        if (mapped == qbit_map.end()) {
+            throw std::string("Gates_block::create_remapped_circuit: Missing ") +
+                role + " qubit from the qbit map.";
         }
-        case PERMUTATION_OPERATION:
-        {
-            Gate* cloned_op = op->clone();
-            cloned_op->set_qbit_num( qbit_num_ );
-            ret->add_gate( cloned_op );
-            break;
-        }
-        default:
-            std::string err("Gates_block::create_remapped_circuit: unimplemented gate"); 
-            throw err;
+        return mapped->second;
+    };
+
+    for (Gate* op : gates) {
+        std::unique_ptr<Gate> cloned_op(op->clone());
+        // A register permutation keeps its pattern when the circuit is remapped.
+        if (op->get_type() == PERMUTATION_OPERATION) {
+            ret->add_gate(cloned_op.get());
+            cloned_op.release();
+            continue;
         }
 
+        if (qbit_num_ > qbit_num) {
+            // Enlarge the register before assigning higher wire indices.
+            cloned_op->set_qbit_num(qbit_num_);
+        }
+
+        std::vector<int> target_qbits = cloned_op->get_target_qbits();
+        if (!target_qbits.empty()) {
+            for (int& target_qbit : target_qbits) {
+                target_qbit = remap(target_qbit, "target");
+            }
+            cloned_op->set_target_qbits(target_qbits);
+        } else if (cloned_op->get_target_qbit() != -1) {
+            cloned_op->set_target_qbit(remap(cloned_op->get_target_qbit(), "target"));
+        }
+
+        std::vector<int> control_qbits = cloned_op->get_control_qbits();
+        if (!control_qbits.empty()) {
+            for (int& control_qbit : control_qbits) {
+                control_qbit = remap(control_qbit, "control");
+            }
+            cloned_op->set_control_qbits(control_qbits);
+        } else if (cloned_op->get_control_qbit() != -1) {
+            cloned_op->set_control_qbit(remap(cloned_op->get_control_qbit(), "control"));
+        }
+
+        // add_gate applies the final width after shrinking and takes ownership.
+        ret->add_gate(cloned_op.get());
+        cloned_op.release();
     }
 
-    return ret;
+    return ret.release();
 }
 
 
@@ -3326,35 +3534,8 @@ void Gates_block::set_qbit_num( int qbit_num_in ) {
     // setting the number of qubits
     Gate::set_qbit_num(qbit_num_in);
 
-    // setting the number of qubit in the gates
-    for(std::vector<Gate*>::iterator it = gates.begin(); it != gates.end(); ++it) {
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION: 
-        case U3_OPERATION:
-        case CP_OPERATION: case SWAP_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case RY_OPERATION: case CRY_OPERATION: 
-        case RX_OPERATION: case CR_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case CROT_OPERATION:
-        case H_OPERATION: case R_OPERATION:
-        case CU_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case RXX_OPERATION: case RYY_OPERATION:
-        case RZZ_OPERATION: case SXDG_OPERATION:
-            op->set_qbit_num( qbit_num_in );
-            break;
-        default:
-            std::string err("Gates_block::set_qbit_num: unimplemented gate"); 
-            throw err;
-        }
+    for (Gate* op : gates) {
+        op->set_qbit_num(qbit_num_in);
     }
     invalidate_structure_cache();
 }
@@ -3393,40 +3574,12 @@ int Gates_block::extract_gates( Gates_block* op_block ) {
 
     op_block->release_gates();
 
-    for ( std::vector<Gate*>::iterator it=gates.begin(); it != gates.end(); ++it ) {
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION: 
-        case U3_OPERATION: case CP_OPERATION:
-        case RY_OPERATION: case CRY_OPERATION: case PERMUTATION_OPERATION:
-        case CRX_OPERATION: case CRZ_OPERATION:
-        case RX_OPERATION: case CR_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case CROT_OPERATION:
-        case H_OPERATION:  case R_OPERATION:
-        case CU_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case SWAP_OPERATION: case RXX_OPERATION:
-        case RYY_OPERATION: case RZZ_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case SXDG_OPERATION:
-        {
-            Gate* op_cloned = op->clone();
-            op_block->add_gate( op_cloned );
-            break; }
-        default:
-            std::string err("Gates_block::extract_gates: unimplemented gate"); 
-            throw err;
-        }
-
+    for (Gate* op : gates) {
+        std::unique_ptr<Gate> cloned_op(op->clone());
+        op_block->add_gate(cloned_op.get());
+        cloned_op.release();
     }
-    
+
     return 0;
 
 }
@@ -4046,13 +4199,21 @@ std::cout << "number of gates: " << gatesNum << std::endl;
 void Gates_block::adjust_parameters_for_derivation( DFEgate_kernel_type* DFEgates, const int gatesNum, int& gate_idx, int& gate_set_index) {
 
         int parameter_idx = parameter_num;
+        const bool groq_backend = is_groq_dfe();
+        const int parameter_base = gate_set_index - parameter_num + 1;
         //int gate_set_index = parameter_num-1;
 
         int32_t parameter_shift = (int32_t)(M_PI/2*(1<<25));
 
-        for(int op_idx = gates.size()-1; op_idx>=0; op_idx--) { 
+        // Groq follows CPU gate order; FPGA keeps its historical reverse order.
+        for(size_t step=0; step<gates.size(); ++step) {
+            const size_t op_idx = groq_backend ? step : gates.size() - step - 1;
 
             Gate* gate = gates[op_idx];
+            if (groq_backend) {
+                parameter_idx = gate->get_parameter_start_idx() + gate->get_parameter_num();
+                gate_set_index = parameter_base + parameter_idx - 1;
+            }
 //std::cout <<   gate_idx << " " <<   gate_set_index << " " << gate->get_type() << std::endl;        
 
             if (gate->get_type() == CNOT_OPERATION) {
@@ -4392,13 +4553,19 @@ void Gates_block::convert_to_DFE_gates( const Matrix_real& parameters_mtx, DFEga
    	
         int& gate_idx = start_index;
         int parameter_idx = parameter_num;
+	const bool groq_backend = is_groq_dfe();
 	double *parameters_data = parameters_mtx.get_data();
 	//const_cast <Matrix_real&>(parameters);
 
 
-        for(int op_idx = gates.size()-1; op_idx>=0; op_idx--) { 
+        // Groq follows CPU gate order; FPGA keeps its historical reverse order.
+        for(size_t step=0; step<gates.size(); ++step) {
+            const size_t op_idx = groq_backend ? step : gates.size() - step - 1;
 
             Gate* gate = gates[op_idx];
+            if (groq_backend) {
+                parameter_idx = gate->get_parameter_start_idx() + gate->get_parameter_num();
+            }
             DFEgate_kernel_type& DFEGate = DFEgates[gate_idx];
 
             if (gate->get_type() == CNOT_OPERATION) {
@@ -4474,7 +4641,8 @@ void Gates_block::convert_to_DFE_gates( const Matrix_real& parameters_mtx, DFEga
                 DFEGate.target_qbit = gate->get_target_qbit();
                 DFEGate.control_qbit = -1;
                 DFEGate.gate_type = U3_OPERATION;
-                DFEGate.ThetaOver2 = (int32_t)(theta/2.0*(1<<25)); // theta/2
+                // Keep the fixed-point ABI; Groq's CPU parameter is already theta/2.
+                DFEGate.ThetaOver2 = (int32_t)((groq_backend ? theta : theta/2.0)*(1<<25));
                 DFEGate.Phi = (int32_t)(phi*(1<<25));
                 DFEGate.Lambda = (int32_t)(lambda*(1<<25));
                 DFEGate.metadata = 0;
@@ -4695,58 +4863,10 @@ Gates_block::extract_gate_kernels_target_and_control_qubits(std::vector<Matrix> 
         Matrix_real params_mtx(parameters + operation->get_parameter_start_idx(), 1, operation->get_parameter_num());
 
         switch (operation->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;    
-        }
-        case H_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case X_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case Y_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case Z_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case T_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case S_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SDG_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case TDG_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SX_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SXDG_OPERATION: {
+        case CNOT_OPERATION: case CZ_OPERATION: case CH_OPERATION:
+        case H_OPERATION: case X_OPERATION: case Y_OPERATION: case Z_OPERATION:
+        case T_OPERATION: case S_OPERATION: case SDG_OPERATION: case TDG_OPERATION:
+        case SX_OPERATION: case SXDG_OPERATION: {
             Matrix_real empty_params(0, 0);
             u3_qbit.push_back(operation->gate_kernel(empty_params));
             break;
@@ -4771,18 +4891,8 @@ Gates_block::extract_gate_kernels_target_and_control_qubits(std::vector<Matrix> 
             u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
             break;
         }
-        case RY_OPERATION: {
-            double ThetaOver2 = params_mtx[0];
-            double Phi    = 0.0;
-            double Lambda = 0.0;
-            u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
-            break;
-        }
-        case CRY_OPERATION: {
-            double ThetaOver2 = params_mtx[0];
-            double Phi = 0.0;
-            double Lambda = 0.0;
-            u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
+        case RY_OPERATION: case CRY_OPERATION: {
+            u3_qbit.push_back(Gate::calc_one_qubit_u3(params_mtx[0], 0.0, 0.0));
             break;
         }
         case RZ_OPERATION: {

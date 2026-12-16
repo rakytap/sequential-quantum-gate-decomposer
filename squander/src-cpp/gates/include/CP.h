@@ -35,7 +35,7 @@ limitations under the License.
 class CP: public U1 {
 
 protected:
-
+    bool uses_inplace_kernel() const override { return false; }
 
 public:
 
