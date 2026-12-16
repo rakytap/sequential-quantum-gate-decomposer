@@ -35,7 +35,8 @@ limitations under the License.
 @brief A class representing a CRY gate.
 */
 class CRY: public RY {
-
+protected:
+    bool uses_inplace_kernel() const override { return false; }
 
 public:
 

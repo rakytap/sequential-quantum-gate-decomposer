@@ -55,36 +55,6 @@ struct GateKernelScratchFloat {
     Matrix_float aux_kernel;
 };
 
-inline bool has_inplace_small_kernel(gate_type type) {
-    switch (type) {
-        case U3_OPERATION:
-        case RY_OPERATION:
-        case RX_OPERATION:
-        case RZ_OPERATION:
-        case X_OPERATION:
-        case SX_OPERATION:
-        case Y_OPERATION:
-        case Z_OPERATION:
-        case H_OPERATION:
-        case R_OPERATION:
-        case T_OPERATION:
-        case TDG_OPERATION:
-        case U1_OPERATION:
-        case U2_OPERATION:
-        case S_OPERATION:
-        case SDG_OPERATION:
-        case SXDG_OPERATION:
-        case CU_OPERATION:
-        case CROT_OPERATION:
-        case RXX_OPERATION:
-        case RYY_OPERATION:
-        case RZZ_OPERATION:
-            return true;
-        default:
-            return false;
-    }
-}
-
 template <typename ScratchT>
 class ReentrantScratchLease {
 public:
@@ -446,7 +416,7 @@ Gate::apply_to( Matrix& input, int parallel ) {
     }
 
     Matrix_real empty_params(0, 0);
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratch>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratch> scratch_lease(scratch_tls, depth_tls);
@@ -473,7 +443,7 @@ Gate::apply_to( Matrix_float& input, int parallel ) {
     }
 
     Matrix_real_float empty_params(0, 0);
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratchFloat>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratchFloat> scratch_lease(scratch_tls, depth_tls);
@@ -553,7 +523,7 @@ Gate::apply_to_inner( Matrix_real& parameter_mtx, const Matrix_real& precomputed
         return;
     }
 
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratch>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratch> scratch_lease(scratch_tls, depth_tls);
@@ -578,7 +548,7 @@ Gate::apply_to_inner( Matrix_real_float& parameter_mtx, const Matrix_real_float&
         return;
     }
 
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratchFloat>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratchFloat> scratch_lease(scratch_tls, depth_tls);
@@ -662,7 +632,7 @@ Gate::apply_derivative_to_precomputed(const Matrix_real& precomputed_sincos, Mat
     }
 
     auto calculate_derivative = [&](int param_idx, Matrix& result) {
-        if (has_inplace_small_kernel(type)) {
+        if (uses_inplace_kernel()) {
             static tbb::enumerable_thread_specific<std::vector<GateKernelScratch>> scratch_tls;
             static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
             ReentrantScratchLease<GateKernelScratch> scratch_lease(scratch_tls, depth_tls);
@@ -736,7 +706,7 @@ Gate::apply_derivative_to_precomputed(const Matrix_real_float& precomputed_sinco
     }
 
     auto calculate_derivative = [&](int param_idx, Matrix_float& result) {
-        if (has_inplace_small_kernel(type)) {
+        if (uses_inplace_kernel()) {
             static tbb::enumerable_thread_specific<std::vector<GateKernelScratchFloat>> scratch_tls;
             static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
             ReentrantScratchLease<GateKernelScratchFloat> scratch_lease(scratch_tls, depth_tls);
@@ -976,7 +946,7 @@ Gate::apply_from_right( Matrix_real_float& parameter_mtx, Matrix_float& input ) 
 void
 Gate::apply_from_right_inner( Matrix_real& parameter_mtx, const Matrix_real& precomputed_sincos, Matrix& input ) {
 
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratch>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratch> scratch_lease(scratch_tls, depth_tls);
@@ -996,7 +966,7 @@ Gate::apply_from_right_inner( Matrix_real& parameter_mtx, const Matrix_real& pre
 void
 Gate::apply_from_right_inner( Matrix_real_float& parameter_mtx, const Matrix_real_float& precomputed_sincos, Matrix_float& input ) {
 
-    if (has_inplace_small_kernel(type)) {
+    if (uses_inplace_kernel()) {
         static tbb::enumerable_thread_specific<std::vector<GateKernelScratchFloat>> scratch_tls;
         static tbb::enumerable_thread_specific<int> depth_tls([](){ return 0; });
         ReentrantScratchLease<GateKernelScratchFloat> scratch_lease(scratch_tls, depth_tls);

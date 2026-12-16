@@ -21,6 +21,7 @@ limitations under the License.
 */
 
 #include <deque>
+#include <memory>
 #include <algorithm>
 #include <set>
 #include <tbb/enumerable_thread_specific.h>
@@ -3294,110 +3295,49 @@ Gates_block::create_remapped_circuit( const std::map<int, int>& qbit_map ) {
 */
 Gates_block* 
 Gates_block::create_remapped_circuit( const std::map<int, int>& qbit_map, const int qbit_num_ ) {
-
-
-    Gates_block* ret = new Gates_block( qbit_num_ );
-    for(std::vector<Gate*>::iterator it = gates.begin(); it != gates.end(); ++it) {
-
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION:
-        case U3_OPERATION: case RY_OPERATION:
-        case CRY_OPERATION: case RX_OPERATION:
-        case CRX_OPERATION: case CRZ_OPERATION:
-        case CP_OPERATION: case SWAP_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case H_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case CU_OPERATION:
-        case RXX_OPERATION: case RYY_OPERATION:
-        case RZZ_OPERATION: case SXDG_OPERATION:
-        {
-            Gate* cloned_op = op->clone();
-
-            if ( qbit_num_ > qbit_num ) {
-                // qbit num needs to be set in prior to avoid conflict
-                cloned_op->set_qbit_num( qbit_num_ );
-            }
-
-            // Handle target qubits (both single and vector-based)
-            std::vector<int> target_qbits = cloned_op->get_target_qbits();
-            if (!target_qbits.empty()) {
-                // Vector-based targets (SWAP, CSWAP, etc.)
-                std::vector<int> remapped_targets;
-                for (int target_qbit : target_qbits) {
-                    if (qbit_map.find(target_qbit) != qbit_map.end()) {
-                        remapped_targets.push_back(qbit_map.at(target_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing target qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-                cloned_op->set_target_qbits(remapped_targets);
-            } else {
-                // Legacy single target qubit
-                int target_qbit = cloned_op->get_target_qbit();
-                if (target_qbit != -1) {
-                    if (qbit_map.find(target_qbit) != qbit_map.end()) {
-                        cloned_op->set_target_qbit(qbit_map.at(target_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing target qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-            }
-
-            // Handle control qubits (both single and vector-based)
-            std::vector<int> control_qbits = cloned_op->get_control_qbits();
-            if (!control_qbits.empty()) {
-                // Vector-based controls (CCX, CSWAP, etc.)
-                std::vector<int> remapped_controls;
-                for (int control_qbit : control_qbits) {
-                    if (qbit_map.find(control_qbit) != qbit_map.end()) {
-                        remapped_controls.push_back(qbit_map.at(control_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing control qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-                cloned_op->set_control_qbits(remapped_controls);
-            } else {
-                // Legacy single control qubit
-                int control_qbit = cloned_op->get_control_qbit();
-                if (control_qbit != -1) {
-                    if (qbit_map.find(control_qbit) != qbit_map.end()) {
-                        cloned_op->set_control_qbit(qbit_map.at(control_qbit));
-                    } else {
-                        std::string err("Gates_block::create_remapped_circuit: Missing control qubit from the qbit map.");
-                        throw err;
-                    }
-                }
-            }
-
-            if ( qbit_num_ < qbit_num ) {
-                // qbit num needs to be set post to avoid conflict
-                cloned_op->set_qbit_num( qbit_num_ );
-            }
-
-            ret->add_gate( cloned_op );
-
-            break;
+    auto ret = std::make_unique<Gates_block>(qbit_num_);
+    const auto remap = [&qbit_map](int qubit, const char* role) {
+        const auto mapped = qbit_map.find(qubit);
+        if (mapped == qbit_map.end()) {
+            throw std::string("Gates_block::create_remapped_circuit: Missing ") +
+                role + " qubit from the qbit map.";
         }
-        default:
-            std::string err("Gates_block::create_remapped_circuit: unimplemented gate"); 
-            throw err;
+        return mapped->second;
+    };
+
+    for (Gate* op : gates) {
+        std::unique_ptr<Gate> cloned_op(op->clone());
+        if (qbit_num_ > qbit_num) {
+            // Enlarge the register before assigning higher wire indices.
+            cloned_op->set_qbit_num(qbit_num_);
         }
 
+        std::vector<int> target_qbits = cloned_op->get_target_qbits();
+        if (!target_qbits.empty()) {
+            for (int& target_qbit : target_qbits) {
+                target_qbit = remap(target_qbit, "target");
+            }
+            cloned_op->set_target_qbits(target_qbits);
+        } else if (cloned_op->get_target_qbit() != -1) {
+            cloned_op->set_target_qbit(remap(cloned_op->get_target_qbit(), "target"));
+        }
+
+        std::vector<int> control_qbits = cloned_op->get_control_qbits();
+        if (!control_qbits.empty()) {
+            for (int& control_qbit : control_qbits) {
+                control_qbit = remap(control_qbit, "control");
+            }
+            cloned_op->set_control_qbits(control_qbits);
+        } else if (cloned_op->get_control_qbit() != -1) {
+            cloned_op->set_control_qbit(remap(cloned_op->get_control_qbit(), "control"));
+        }
+
+        // add_gate applies the final width after shrinking and takes ownership.
+        ret->add_gate(cloned_op.get());
+        cloned_op.release();
     }
 
-    return ret;
+    return ret.release();
 }
 
 
@@ -3548,35 +3488,8 @@ void Gates_block::set_qbit_num( int qbit_num_in ) {
     // setting the number of qubits
     Gate::set_qbit_num(qbit_num_in);
 
-    // setting the number of qubit in the gates
-    for(std::vector<Gate*>::iterator it = gates.begin(); it != gates.end(); ++it) {
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION: 
-        case U3_OPERATION:
-        case CP_OPERATION: case SWAP_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case RY_OPERATION: case CRY_OPERATION: 
-        case RX_OPERATION: case CR_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case CROT_OPERATION:
-        case H_OPERATION: case R_OPERATION:
-        case CU_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case RXX_OPERATION: case RYY_OPERATION:
-        case RZZ_OPERATION: case SXDG_OPERATION:
-            op->set_qbit_num( qbit_num_in );
-            break;
-        default:
-            std::string err("Gates_block::set_qbit_num: unimplemented gate"); 
-            throw err;
-        }
+    for (Gate* op : gates) {
+        op->set_qbit_num(qbit_num_in);
     }
     invalidate_structure_cache();
 }
@@ -3615,40 +3528,12 @@ int Gates_block::extract_gates( Gates_block* op_block ) {
 
     op_block->release_gates();
 
-    for ( std::vector<Gate*>::iterator it=gates.begin(); it != gates.end(); ++it ) {
-        Gate* op = *it;
-        switch (op->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: case SYC_OPERATION:
-        case U1_OPERATION: case U2_OPERATION: 
-        case U3_OPERATION: case CP_OPERATION:
-        case RY_OPERATION: case CRY_OPERATION: 
-        case CRX_OPERATION: case CRZ_OPERATION:
-        case RX_OPERATION: case CR_OPERATION:
-        case RZ_OPERATION: case X_OPERATION:
-        case Y_OPERATION: case Z_OPERATION:
-        case SX_OPERATION: case BLOCK_OPERATION:
-        case GENERAL_OPERATION:
-        case ADAPTIVE_OPERATION: case CROT_OPERATION:
-        case H_OPERATION:  case R_OPERATION:
-        case CU_OPERATION:
-        case S_OPERATION: case SDG_OPERATION:
-        case T_OPERATION: case TDG_OPERATION:
-        case SWAP_OPERATION: case RXX_OPERATION:
-        case RYY_OPERATION: case RZZ_OPERATION:
-        case CSWAP_OPERATION: case CCX_OPERATION:
-        case SXDG_OPERATION:
-        {
-            Gate* op_cloned = op->clone();
-            op_block->add_gate( op_cloned );
-            break; }
-        default:
-            std::string err("Gates_block::extract_gates: unimplemented gate"); 
-            throw err;
-        }
-
+    for (Gate* op : gates) {
+        std::unique_ptr<Gate> cloned_op(op->clone());
+        op_block->add_gate(cloned_op.get());
+        cloned_op.release();
     }
-    
+
     return 0;
 
 }
@@ -4932,58 +4817,10 @@ Gates_block::extract_gate_kernels_target_and_control_qubits(std::vector<Matrix> 
         Matrix_real params_mtx(parameters + operation->get_parameter_start_idx(), 1, operation->get_parameter_num());
 
         switch (operation->get_type()) {
-        case CNOT_OPERATION: case CZ_OPERATION:
-        case CH_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;    
-        }
-        case H_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case X_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case Y_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case Z_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case T_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case S_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SDG_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case TDG_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SX_OPERATION: {
-            Matrix_real empty_params(0, 0);
-            u3_qbit.push_back(operation->gate_kernel(empty_params));
-            break;
-        }
-        case SXDG_OPERATION: {
+        case CNOT_OPERATION: case CZ_OPERATION: case CH_OPERATION:
+        case H_OPERATION: case X_OPERATION: case Y_OPERATION: case Z_OPERATION:
+        case T_OPERATION: case S_OPERATION: case SDG_OPERATION: case TDG_OPERATION:
+        case SX_OPERATION: case SXDG_OPERATION: {
             Matrix_real empty_params(0, 0);
             u3_qbit.push_back(operation->gate_kernel(empty_params));
             break;
@@ -5008,18 +4845,8 @@ Gates_block::extract_gate_kernels_target_and_control_qubits(std::vector<Matrix> 
             u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
             break;
         }
-        case RY_OPERATION: {
-            double ThetaOver2 = params_mtx[0];
-            double Phi    = 0.0;
-            double Lambda = 0.0;
-            u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
-            break;
-        }
-        case CRY_OPERATION: {
-            double ThetaOver2 = params_mtx[0];
-            double Phi = 0.0;
-            double Lambda = 0.0;
-            u3_qbit.push_back(Gate::calc_one_qubit_u3(ThetaOver2, Phi, Lambda));
+        case RY_OPERATION: case CRY_OPERATION: {
+            u3_qbit.push_back(Gate::calc_one_qubit_u3(params_mtx[0], 0.0, 0.0));
             break;
         }
         case RZ_OPERATION: {
