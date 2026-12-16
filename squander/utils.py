@@ -138,7 +138,7 @@ def qiskit_basis_gates(*, exclude: tuple[str, ...] = ()) -> set[str]:
     return {
         name.lower().replace("cnot", "cx")
         for name in gate_classes()
-        if name not in ("CROT", "CR", "SYC") and name not in exclude
+        if name not in ("CROT", "CR", "SYC", "Permutation") and name not in exclude
     }
 
 
@@ -638,6 +638,7 @@ def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
         RXX,
         RYY,
         RZZ,
+        Permutation,
     )
 
     gates = circ.get_Gates()
@@ -830,6 +831,24 @@ def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
             circuit.add_CNOT(t2, t1)
             circuit.add_CNOT(t1, t2)
             params.append([])
+        elif isinstance(gate, Permutation):
+            pattern = list(gate.get_Pattern())
+            inverse_pattern = [0] * len(pattern)
+            for idx, mapped_idx in enumerate(pattern):
+                inverse_pattern[mapped_idx] = idx
+            current = list(range(len(pattern)))
+            for idx, target in enumerate(inverse_pattern):
+                swap_idx = current.index(target)
+                if swap_idx == idx:
+                    continue
+                circuit.add_CNOT(idx, swap_idx)
+                circuit.add_CNOT(swap_idx, idx)
+                circuit.add_CNOT(idx, swap_idx)
+                current[idx], current[swap_idx] = (
+                    current[swap_idx],
+                    current[idx],
+                )
+            params.append([])
         elif isinstance(gate, RXX):
             t1, t2 = gate.get_Target_Qbits()
             circuit.add_CNOT(t1, t2)
@@ -873,7 +892,8 @@ def circuit_to_CNOT_basis(circ: Circuit, parameters: np.ndarray):
                 ]
             )
 
-    return circuit.get_Flat_Circuit(), np.concatenate(params)
+    flat_parameters = np.concatenate(params) if params else np.empty(0, dtype=np.float64)
+    return circuit.get_Flat_Circuit(), flat_parameters
 
 
 def test_circuit_to_CNOT_basis():

@@ -45,6 +45,7 @@ dependencies = [
     "scipy",
     "networkx",
     "pybind11",
+    "tqdm",
     "pulp>=2.7,<4; python_version < '3.12'",
     "pulp[cbc]>=4; python_version >= '3.12'",
     "python-sat>=1.8.dev16",

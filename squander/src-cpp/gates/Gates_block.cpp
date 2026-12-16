@@ -61,6 +61,8 @@ limitations under the License.
 #include "RZZ.h"
 #include "Adaptive.h"
 #include "Gates_block.h"
+#include "Permutation.h"
+
 #include "qgd_math.h"
 
 #ifdef _WIN32
@@ -1761,6 +1763,43 @@ void Gates_block::add_u3_to_front(int target_qbit) {
 }
 
 /**
+@brief Append a Permutation gate to the list of gates
+@param pattern The pattern of the permutation
+*/
+void Gates_block::add_permutation(const std::vector<int>& pattern) {
+    // create the operation
+    try {
+        Gate* operation = static_cast<Gate*>(new Permutation( qbit_num, pattern ));
+        add_gate( operation );
+    } catch (const std::string& e) {
+        // Re-throw as proper exception
+        throw std::runtime_error(e);
+    } catch (const std::exception& e) {
+        // Re-throw as-is
+        throw;
+    }
+}
+
+
+/**
+@brief Add a Permutation gate to the front of the list of gates
+@param pattern The pattern of the permutation
+*/
+void Gates_block::add_permutation_to_front(const std::vector<int>& pattern) {
+    // create the operation
+    try {
+        Gate* operation = static_cast<Gate*>(new Permutation( qbit_num, pattern ));
+        add_gate_to_front( operation );
+    } catch (const std::string& e) {
+        // Re-throw as proper exception
+        throw std::runtime_error(e);
+    } catch (const std::exception& e) {
+        // Re-throw as-is
+        throw;
+    }
+}
+
+/**
 @brief Append a RX gate to the list of gates
 @param target_qbit The identification number of the targt qubit. (0 <= target_qbit <= qbit_num-1)
 */
@@ -3307,6 +3346,13 @@ Gates_block::create_remapped_circuit( const std::map<int, int>& qbit_map, const 
 
     for (Gate* op : gates) {
         std::unique_ptr<Gate> cloned_op(op->clone());
+        // A register permutation keeps its pattern when the circuit is remapped.
+        if (op->get_type() == PERMUTATION_OPERATION) {
+            ret->add_gate(cloned_op.get());
+            cloned_op.release();
+            continue;
+        }
+
         if (qbit_num_ > qbit_num) {
             // Enlarge the register before assigning higher wire indices.
             cloned_op->set_qbit_num(qbit_num_);
