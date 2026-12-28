@@ -18,6 +18,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
+from squander.decomposition._audit_qasm import final_qasm_layout
+
 
 EXPORT_FAILURE = (
     "Archived output QASM is not the exact replayed gate and parameter stream."
@@ -43,6 +45,7 @@ def recovered_entry(backend, entry, audit, audit_path, digest, verification, old
     result = dict(entry)
     result["status"] = "completed"
     result["final"] = gate_stats(backend, audit["run"]["output_circuit"])
+    result["final_qasm_layout"] = final_qasm_layout(result, audit["run"])
     routing = [event for event in audit["events"]
                if event.get("kind") == "exact_osr_routing"]
     if routing:

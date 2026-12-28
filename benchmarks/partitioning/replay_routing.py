@@ -25,6 +25,9 @@ import sys
 import time
 import traceback
 
+from squander.decomposition._audit_qasm import final_qasm_layout
+from benchmarks.partitioning.summarize_routing_replay import audit_run
+
 ROOT = Path(__file__).resolve().parents[2]
 BENCHMARKS = Path("benchmarks/partitioning")
 WEIGHTS = (1.5, 3.0, 6.0, 12.0)
@@ -775,6 +778,18 @@ def main():
     states = [json.loads((args.state_dir / f"case-{i:03d}" / "status.json").read_text()) for i in range(len(rows))]
     if any(s["status"] != "completed" for s in states):
         return 1
+    for state in states:
+        entry = state["entry"]
+        audit = entry["rewrite_audit"]
+        audit_path = ROOT / audit["file"]
+        if sha256(audit_path) != audit["sha256"]:
+            raise ValueError(f"Canonical audit digest mismatch: {audit_path}")
+        layout = final_qasm_layout(entry, audit_run(audit_path))
+        if sha256(ROOT / entry["output_file"]) != layout["output_file_sha256"]:
+            raise ValueError(f"Final QASM digest mismatch: {entry['output_file']}")
+        entry["final_qasm_layout"] = layout
+    for index, state in enumerate(states):
+        write_json(args.state_dir / f"case-{index:03d}" / "status.json", state)
     for directory in sorted({row["directory"] for row in rows}):
         results = json.loads((args.source_root / directory / "results.json").read_text())
         for row, state in zip(rows, states):

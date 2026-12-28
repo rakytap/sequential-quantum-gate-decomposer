@@ -39,3 +39,21 @@ def dump_native_audit_qasm(circuit):
         body.append(operation.name + arguments + " " + wires + ";")
     return "\n".join(lines[:registers[0] + 1] + body)
 
+
+def final_qasm_layout(entry, run):
+    """Describe the wire order of the final QASM named by its audit."""
+    if run["output_file"] != entry["output_file"]:
+        raise ValueError(f"Audit names a different final QASM: {run['output_file']}")
+    identity = list(range(entry["final"]["qubits"]))
+    initial = run.get("initial_mapping")
+    final = run.get("final_mapping")
+    if initial is None and final is None:
+        initial = final = identity
+    for boundary, mapping in (("initial", initial), ("final", final)):
+        if mapping is None or sorted(mapping) != identity:
+            raise ValueError(f"Invalid {boundary} qubit order for {entry['output_file']}")
+    return {
+        "initial_mapping": list(initial),
+        "final_mapping": list(final),
+        "output_file_sha256": run["output_file_sha256"],
+    }
