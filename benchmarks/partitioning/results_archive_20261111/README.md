@@ -8,6 +8,10 @@ Paired CNOT comparisons with BQSKit:
 
 See [comparison.tex](comparison.tex), [routing-replay.csv](routing-replay.csv), and [routing-replay-summary.json](routing-replay-summary.json). The routed and final columns retain their respective best verified candidates. Candidate audits bind improved raw routes to their own final outputs when an older complete pipeline wins.
 
+[Final QASM qubit orders](osr-final-qubit-orders.csv) lists the initial and final mappings for all 118 final OSR outputs at commit `67b60e27ef68ab967155a16b793d2f9e08b29dc6`. The two space-separated arrays are zero-based. Entry `q` gives the physical wire in the output file that holds logical input qubit `q` at that boundary. Cases with no routing stage use identity maps. Each row gives the output Git blob and SHA-256, along with the canonical audit path and SHA-256 from which the order was recovered.
+
+The `routing_replay.raw_initial_mapping` and `raw_final_mapping` fields in `results.json` describe the replay candidate. Use the CSV for the canonical output, including when a previous final circuit was retained or routing was unchanged. This supplement leaves the archived QASM and its original manifest intact.
+
 Times are cumulative optimization costs: the original complete experiment plus measured routing/final extensions and conservative charges for interrupted final passes. They include host stalls and recovery delay. They are not fresh-run timings or a controlled speed comparison. Original wall/audit measurements remain in `routing_replay.original_timing`; new wall/audit totals are not claimed.
 
 Verify the small result files from the Git revision containing this snapshot:
