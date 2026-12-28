@@ -40,6 +40,8 @@ import traceback
 import numpy as np
 from pathlib import Path
 
+from squander.decomposition._audit_qasm import final_qasm_layout
+
 # IBM Eagle native gate set (QMill benchmark basis)
 IBM_EAGLE_BASIS = ["cx", "rz", "sx", "x"]
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -382,6 +384,7 @@ def optimize_circuit_worker(
             "input_file_sha256": file_sha256(filename),
             "output_file_sha256": file_sha256(output_path),
         }
+        result_entry["final_qasm_layout"] = final_qasm_layout(result_entry, run_metadata)
         routing_catalog = optimizer.config.get("routing_osr_catalog")
         if routing_catalog is not None:
             routing_catalog = dict(routing_catalog)

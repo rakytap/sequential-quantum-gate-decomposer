@@ -1785,8 +1785,8 @@
       "path": "benchmarks/partitioning/IBMEagle_results_3qbit_TreeSearch/results.json",
       "role": "result_metadata",
       "location": "git",
-      "bytes": 418928,
-      "sha256": "5fd75b0edcc8d4f4697fee0fc7dce7aca19f68b13ae9737c41c8df6fbd2703df"
+      "bytes": 430527,
+      "sha256": "73998171c8fdafb4800eb4174c6cfda6a1d41c5b95a4dfb88c473756dc588298"
     },
     {
       "path": "benchmarks/partitioning/IBMEagle_results_3qbit_TreeSearch/tof_10.audit.json.gz",
@@ -3564,8 +3564,8 @@
       "path": "benchmarks/partitioning/IBMEagle_results_4qbit_TreeSearch/results.json",
       "role": "result_metadata",
       "location": "git",
-      "bytes": 337946,
-      "sha256": "205216dfb905003a9ed34c6c8aef496b9ae501a50ee9682415a9732c08661eb5"
+      "bytes": 349545,
+      "sha256": "40f30c175d11be2bb22a1d1cacd63814d61604d58fd680916f72ebf88e4b209b"
     },
     {
       "path": "benchmarks/partitioning/IBMEagle_results_4qbit_TreeSearch/tof_10.audit.json.gz",
@@ -4911,8 +4911,8 @@
       "path": "benchmarks/partitioning/QASMBenchmarks_results_3qbit_TreeSearch/results.json",
       "role": "result_metadata",
       "location": "git",
-      "bytes": 222316,
-      "sha256": "3446e74c806d375eccf4a488e0e1db5aa2fe5a093cd7969fb2dde63f1344bed2"
+      "bytes": 232702,
+      "sha256": "0c055e4649a3c719ca7d9c92e5d94e7f1a047de8798e9479c0109c31e602cf37"
     },
     {
       "path": "benchmarks/partitioning/QASMBenchmarks_results_3qbit_TreeSearch/swap_test_n25.audit.json.gz",
@@ -5999,8 +5999,8 @@
       "path": "benchmarks/partitioning/QASMBenchmarks_results_4qbit_TreeSearch/results.json",
       "role": "result_metadata",
       "location": "git",
-      "bytes": 208884,
-      "sha256": "da41e88446e97ff775a7bcc98c3c3c27e76dc38363664cd5409d38d5adab3847"
+      "bytes": 219270,
+      "sha256": "203f17851097b235907b710193dbacae8bbc6e4415a48e197d8ab814664ea6cc"
     },
     {
       "path": "benchmarks/partitioning/QASMBenchmarks_results_4qbit_TreeSearch/swap_test_n25.audit.json.gz",
@@ -6391,9 +6391,13 @@
   ],
   "totals": {
     "git_files": 387,
-    "git_bytes": 83939163,
+    "git_bytes": 83983133,
     "evidence_files": 408,
     "evidence_bytes": 9136571840,
     "release_assets": 9
+  },
+  "result_metadata_update": {
+    "original_snapshot_commit": "67b60e27ef68ab967155a16b793d2f9e08b29dc6",
+    "description": "Added canonical final QASM wire orders to the four OSR results.json files from their saved rewrite audits."
   }
 }

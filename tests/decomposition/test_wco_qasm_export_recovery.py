@@ -15,7 +15,7 @@ from qiskit import QuantumCircuit, qasm2
 from qiskit.quantum_info import Operator
 
 from squander import Qiskit_IO
-from squander.decomposition._audit_qasm import dump_native_audit_qasm
+from squander.decomposition._audit_qasm import dump_native_audit_qasm, final_qasm_layout
 from squander.gates.qgd_Circuit import qgd_Circuit
 
 
@@ -112,9 +112,33 @@ def test_recovery_preserves_originals_and_requires_complete_replay(tmp_path):
         repaired = json.load(stream)
     assert repaired["events"] == audit["events"]
     assert repaired["run"]["output_circuit"] == audit["run"]["output_circuit"]
+    assert entry["final_qasm_layout"] == {
+        "initial_mapping": [0, 1],
+        "final_mapping": [0, 1],
+        "output_file_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+    }
     backend.verify_rewrite_audit(audit_path, expected_sha256=entry["rewrite_audit"]["sha256"])
     assert backend._qasm_exact_state(output.read_text()) == backend._qasm_exact_state(
         audit["run"]["output_circuit"])
+
+
+def test_final_qasm_layout_uses_the_canonical_audit():
+    entry = {
+        "output_file": "final.qasm",
+        "final": {"qubits": 3},
+        "routing_replay": {"raw_initial_mapping": [0, 1, 2]},
+    }
+    run = {
+        "output_file": "final.qasm",
+        "initial_mapping": [2, 1, 0],
+        "final_mapping": [1, 2, 0],
+        "output_file_sha256": "a" * 64,
+    }
+    layout = final_qasm_layout(entry, run)
+    assert layout["initial_mapping"] == [2, 1, 0]
+    assert layout["final_mapping"] == [1, 2, 0]
+    with pytest.raises(ValueError, match="different final QASM"):
+        final_qasm_layout(entry, {**run, "output_file": "candidate.qasm"})
 
 
 def test_recovery_check_only_does_not_change_archives(tmp_path):
